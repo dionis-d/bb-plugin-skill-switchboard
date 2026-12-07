@@ -1,0 +1,140 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { definePluginApp, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import { Button } from "./components/ui/button";
+import { Input } from "./components/ui/input";
+import type { contract, SkillRow, Selection } from "./server";
+
+function Skills({ target, openThread }: { target: Selection; openThread: (id: string) => void }) {
+  const rpc = useRpc<typeof contract>();
+  const [rows, setRows] = useState<SkillRow[] | null>(null);
+  const [threadInfo, setThreadInfo] = useState<{ supported: boolean; provider: string; runtimeAvailable: boolean } | null>(null);
+  const threadSupport = threadInfo?.supported;
+  const [filter, setFilter] = useState("");
+  const [author, setAuthor] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const version = useRef(0);
+  const refresh = useCallback(async () => {
+    const request = ++version.current;
+    try {
+      const [next, info] = await Promise.all([
+        rpc.call("list", target),
+        target.scope === "thread" ? rpc.call("threadInfo", {threadId: target.threadId}) : null,
+      ]);
+      if (request === version.current && info) setThreadInfo(info);
+      if (request === version.current) { setRows(next); setError(""); }
+    } catch (cause) {
+      if (request === version.current) setError(String(cause));
+    }
+  }, [rpc, target]);
+  useEffect(() => { void refresh(); return () => { version.current++; }; }, [refresh]);
+  useRealtime("changed", refresh);
+  async function toggle(row: SkillRow, enabled: boolean) {
+    setBusy(row.name);
+    try { await rpc.call("toggle", { ...target, name: row.name, enabled }); await refresh(); }
+    catch (cause) { await refresh(); setError(String(cause)); }
+    finally { setBusy(""); }
+  }
+  const authors = [...new Set(rows?.flatMap(row => row.authors))].sort((a, b) => a.localeCompare(b));
+  const selected = authors.includes(author) ? author : "";
+  const visible = rows?.filter(row => (!selected || row.authors.includes(selected)) && row.name.toLowerCase().includes(filter.toLowerCase()));
+  const groups = (selected ? [selected] : authors).map(label => ({
+    label, rows: visible?.filter(row => row.authors.includes(label)) ?? [],
+  })).filter(group => group.rows.length);
+  const blocked = threadInfo?.runtimeAvailable ? rows?.filter(row => row.state === "disabled" && (
+    !threadSupport || (threadInfo.provider === "claude-code" && row.name.includes(":"))
+  )) ?? [] : [];
+  return <section className="mt-5">
+    {blocked.length > 0 && <div className="mb-3 rounded-md border border-border p-3 text-sm" role="alert">
+      <strong>{threadInfo?.provider} cannot start this thread.</strong> It cannot hide the following skills. Re-enable them where they were disabled, then retry.
+      <ul className="mt-2 list-inside list-disc">{blocked.map(row => <li key={row.name}>{row.name}
+        {row.inheritedFrom ? <> · <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></> : " · this thread"}
+      </li>)}</ul>
+    </div>}
+    {target.scope === "thread" && !blocked.length && <p className="mb-3 text-sm">{threadSupport === false
+      ? "This BB build or provider does not support thread skill switches."
+      : "A switch applies to this thread and its descendants when a new provider session starts."}</p>}
+    <div className="flex items-center gap-2">
+      <Input aria-label="Filter skills by name" placeholder="Filter skills by name" value={filter} onChange={e => setFilter(e.target.value)} />
+      <select aria-label="Filter by author" value={selected} onChange={e => setAuthor(e.target.value)}
+        className="max-w-[45%] rounded-md border border-input bg-background p-2 text-sm">
+        <option value="">All authors</option>
+        {authors.map(label => <option key={label}>{label}</option>)}
+      </select>
+      <Button variant="outline" onClick={refresh}>Refresh</Button>
+    </div>
+    {error && <p className="mt-3 text-sm text-destructive" role="alert">{error}</p>}
+    <p className="my-3 text-sm text-muted-foreground" role="status">{rows
+      ? visible?.length + " of " + rows.length + " skills" : error ? "" : "Loading skillsâ€¦"}</p>
+    {groups.map(group => <section key={group.label} aria-label={group.label}>
+      <h2 className="mt-5 border-b border-border pb-1 text-sm font-semibold">{group.label}</h2>
+      <ul className="divide-y divide-border">
+      {group.rows.map(row => <li key={row.name} className="flex flex-wrap items-center gap-3 py-3">
+        <details className="min-w-0 flex-1">
+          <summary className="cursor-pointer break-words font-medium">{row.name}</summary>
+          {row.paths.map(path => <div key={path} className="my-1 break-all font-mono text-xs text-muted-foreground">{path}</div>)}
+        </details>
+        <span className="text-sm text-muted-foreground">{busy === row.name ? "Savingâ€¦" : row.state}</span>
+        {row.inheritedFrom ? <small>Inherited from <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></small> : row.unavailableReason && row.state === "enabled" ? <small>{row.unavailableReason}</small> : row.state === "conflict" ? <small>Both copies exist. Check the paths before restoring.</small> :
+          <>{row.state !== "enabled" && <Button size="sm" variant="outline" aria-label={"Enable " + row.name} disabled={!!busy || (target.scope === "thread" && threadSupport !== true && row.state !== "disabled")} onClick={() => toggle(row, true)}>Enable</Button>}
+            {row.state !== "disabled" && <Button size="sm" variant="outline" aria-label={"Disable " + row.name} disabled={!!busy || (target.scope === "thread" && threadSupport !== true)} onClick={() => toggle(row, false)}>Disable</Button>}</>}
+      </li>)}
+      </ul>
+    </section>)}
+    {rows && visible?.length === 0 && <p>{rows.length ? "No matching skills." : "No installed skills found here."}</p>}
+  </section>;
+}
+
+const globalTarget: Selection = { scope: "global", directory: "" };
+function Switchboard() {
+  const rpc = useRpc<typeof contract>();
+  const [threads, setThreads] = useState<{id:string;title:string}[]>([]);
+  const [threadSearch, setThreadSearch] = useState("");
+  const [pickerError, setPickerError] = useState("");
+  const [scope, setScope] = useState<Selection["scope"]>("global");
+  const [directory, setDirectory] = useState("");
+  const [target, setTarget] = useState<Selection | null>(globalTarget);
+  useEffect(() => {
+    if (scope !== "thread") return;
+    let current = true;
+    rpc.call("threads").then(items => { if (current) { setThreads(items); setPickerError(""); } },
+      error => { if (current) setPickerError(String(error)); });
+    return () => { current = false; };
+  }, [scope, rpc]);
+  function openThread(id: string) {
+    setThreadSearch(id);
+    setTarget({ scope: "thread", threadId: id });
+  }
+  return <main className="h-full overflow-y-auto">
+    <div className="mx-auto max-w-3xl p-5">
+      <h1 className="mb-4 text-xl font-semibold">Skill Switchboard</h1>
+      <div role="group" aria-label="Skill location" className="flex flex-wrap gap-2">
+        {(["global", "project", "folder", "thread"] as const).map(value => <Button key={value}
+          variant={scope === value ? "default" : "outline"} aria-pressed={scope === value}
+          onClick={() => { setScope(value); setTarget(value === "global" ? globalTarget : null); }}>
+          {{ global: "Global", project: "Project", folder: "Skills folder", thread: "Thread & children" }[value]}
+        </Button>)}
+      </div>
+      {scope === "thread" && <form className="mt-4 flex gap-2" onSubmit={event => {
+        event.preventDefault(); openThread(threadSearch.trim());
+      }}>
+        <Input aria-label="Thread" list="switchboard-threads" placeholder="Choose a thread or enter its ID"
+          value={threadSearch} onChange={e => {setThreadSearch(e.target.value); setTarget(null);}} />
+        <datalist id="switchboard-threads">{threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</datalist>
+        <Button disabled={!threadSearch.trim()}>Open</Button>
+      </form>}
+      {scope === "thread" && pickerError && <p role="alert">{pickerError}</p>}
+      {(scope === "project" || scope === "folder") && <form className="mt-4 flex gap-2" onSubmit={event => {
+        event.preventDefault(); setTarget({ scope, directory: directory.trim() });
+      }}>
+        <Input aria-label="Absolute directory path" placeholder={scope === "project" ? "Absolute project directory" : "Directory containing skill folders"}
+          value={directory} onChange={e => { setDirectory(e.target.value); setTarget(null); }} />
+        <Button type="submit" disabled={!directory.trim()}>Open</Button>
+      </form>}
+      {target && <Skills key={target.scope === "thread" ? target.threadId : target.scope + target.directory} target={target} openThread={openThread} />}
+    </div>
+  </main>;
+}
+export default definePluginApp(app => {
+  app.slots.navPanel({ id: "skills", title: "Skill Switchboard", icon: "SlidersHorizontal", path: "skills", component: Switchboard });
+});

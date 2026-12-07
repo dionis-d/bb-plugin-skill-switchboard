@@ -1,0 +1,60 @@
+# Skill Switchboard
+
+Open **Skill Switchboard** in the BB sidebar. Choose an author from **All authors**, type part of a skill name, and expand a row to see its installation paths. A skill can appear under each of its declared authors. When author metadata is missing, the plugin uses the repository owner recorded by the skills CLI and labels that group **source owner**. Unattributed skills appear under **Unknown author**.
+
+| View | What a switch changes |
+| --- | --- |
+| Global | Installed copies on the BB server machine |
+| Project | Copies in supported agent directories under the absolute project path you enter |
+| Skills folder | Copies in one selected local skill collection |
+| Thread & children | Skills available to a BB thread and its descendants in new provider sessions |
+
+![Skill Switchboard displaying sample skills grouped by author](docs/skill-switchboard.png)
+
+The screenshot uses a demo workspace. In a live workspace, expanded rows show installation paths and the thread picker shows thread titles and IDs.
+
+## Installed skills
+
+The pinned `skills` npm package supplies the agent directory registry. Project discovery also includes `.bb/skills`. The panel finds `SKILL.md` directly under skill folders and one level of categories. Global and Project group copies with the same relative folder name in the selected scope. Project directory links are followed when the collection stays inside the project.
+
+**Disable** moves the skill directory or link into a sibling directory. For example, `.claude/skills/demo` moves to `.claude/.skills.bb-disabled/demo`. **Enable** restores the original path, including local edits. If an installer recreates the original while the skill is disabled, both copies are kept and the view shows a conflict. Compare their contents before choosing which to keep. To recover manually after removing the plugin, move a parked entry back to its unoccupied original path.
+
+## Thread settings
+
+Choose a thread by title or ID. The private runtime supports Codex and Claude Code. A descendant inherits exclusions from every ancestor. Follow the thread link beside an inherited skill to re-enable it at its source. This setting takes effect on a new provider session. Previously supplied skill content can remain in conversation history.
+
+When a provider cannot hide an inherited skill, BB blocks the start before dispatch. The plugin view lists the skills and links to the threads where they were disabled. Re-enable them there and retry. Claude Code manages its own namespaced plugin skills at plugin level. Stock BB can show a thread catalog and identifies when thread switches require the private runtime.
+
+## Installation
+
+Use BB 0.51 or later, Plugin SDK 0.6.216 or later, and Node.js 22.20 or later.
+
+```sh
+npm ci
+npm test
+npm run typecheck
+npm run build
+bb plugin install . --yes
+```
+
+To rebuild the private runtime, apply the [runtime patch](runtime/bb-0.51.0.patch) to a clean BB source checkout at tag `desktop-v0.51.0`. With the plugin directory beside the BB checkout, run these commands from the BB checkout.
+
+```powershell
+git apply ../bb-plugin-skill-switchboard/runtime/bb-0.51.0.patch
+pnpm install --frozen-lockfile
+pnpm --filter @bb/desktop run package:win
+```
+
+At your planned restart, quit the running BB desktop app and open `apps/desktop/release/win-unpacked/bb.exe` from the private build using your usual BB environment.
+
+## CLI
+
+```powershell
+bb plugin run skill-switchboard list --global
+bb plugin run skill-switchboard list --project 'C:\projects\example'
+bb plugin run skill-switchboard disable demo --folder 'C:\projects\example\.agents\skills'
+bb plugin run skill-switchboard enable demo --folder 'C:\projects\example\.agents\skills'
+bb plugin run skill-switchboard list --thread <thread-id>
+```
+
+Use the same scope arguments with `enable` and `disable`.

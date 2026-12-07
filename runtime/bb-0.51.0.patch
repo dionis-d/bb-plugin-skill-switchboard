@@ -1,0 +1,528 @@
+diff --git a/apps/server/src/services/plugins/plugin-api.ts b/apps/server/src/services/plugins/plugin-api.ts
+index a671fd2..78b9d65 100644
+--- a/apps/server/src/services/plugins/plugin-api.ts
++++ b/apps/server/src/services/plugins/plugin-api.ts
+@@ -1,3 +1,4 @@
++import { threadSkillProviders } from "../threads/thread-skill-policy.js";
+ import {
+   rpcInvalidationTags,
+   type ContractTagDeclarations,
+@@ -1093,6 +1094,10 @@ export function createPluginApi(options: {
+       }
+       return baseUrl;
+     },
++    get experimental_threadSkillProviders() {
++      assertLive();
++      return [...threadSkillProviders];
++    },
+     get experimental_dataDir(): string {
+       assertLive();
+       return dataDir;
+diff --git a/apps/server/src/services/threads/thread-commands.ts b/apps/server/src/services/threads/thread-commands.ts
+index b952d48..6d3e310 100644
+--- a/apps/server/src/services/threads/thread-commands.ts
++++ b/apps/server/src/services/threads/thread-commands.ts
+@@ -32,6 +32,7 @@ import {
+   getLastProviderThreadId,
+   requireDispatchableProviderThreadId,
+ } from "./thread-events.js";
++import { checkSelectedThreadSkills } from "./thread-skill-policy.js";
+ import { resolvePendingThreadSessionOptions } from "./thread-session-options.js";
+ import type { ThreadForkDescriptor } from "./thread-startup-store.js";
+ import {
+@@ -231,18 +232,19 @@ function toRuntimeExecutionOptions(
+     args.projectId,
+     args.hostId,
+   );
+-  const model = args.deps.lifecycleDedupers.providerModelCatalogs.getCachedModel(
+-    args.deps,
+-    {
+-      hostId: args.hostId,
+-      providerId: args.providerId,
+-      workspacePaths:
+-        checkoutPath === undefined
+-          ? [args.workspacePath]
+-          : [args.workspacePath, checkoutPath],
+-      model: args.execution.model,
+-    },
+-  );
++  const model =
++    args.deps.lifecycleDedupers.providerModelCatalogs.getCachedModel(
++      args.deps,
++      {
++        hostId: args.hostId,
++        providerId: args.providerId,
++        workspacePaths:
++          checkoutPath === undefined
++            ? [args.workspacePath]
++            : [args.workspacePath, checkoutPath],
++        model: args.execution.model,
++      },
++    );
+   const reasoningLevel =
+     model === null ||
+     model.supportedReasoningEfforts.some(
+@@ -312,6 +314,10 @@ export async function buildThreadStartCommand(
+     environment: args.environment,
+     model: args.execution.model,
+   });
++  checkSelectedThreadSkills(runtimeContext.disabledSkillNames, [
++    ...args.input,
++    ...(args.inputGroups?.flat() ?? []),
++  ]);
+   const bridgeLaunch = requireBridgeLaunchForProviderId(deps, args.providerId);
+   return {
+     type: "thread.start",
+@@ -414,6 +420,10 @@ export async function prepareTurnSubmitCommandPayload(
+     environment: args.environment,
+     model: args.execution.model,
+   });
++  checkSelectedThreadSkills(runtimeContext.disabledSkillNames, [
++    ...args.input,
++    ...(args.inputGroups?.flat() ?? []),
++  ]);
+   return buildPreparedTurnSubmitCommandPayload({
+     deps,
+     environmentId: args.environment.id,
+diff --git a/apps/server/src/services/threads/thread-runtime-config.ts b/apps/server/src/services/threads/thread-runtime-config.ts
+index 10189e5..cfd6ccf 100644
+--- a/apps/server/src/services/threads/thread-runtime-config.ts
++++ b/apps/server/src/services/threads/thread-runtime-config.ts
+@@ -45,6 +45,7 @@ import {
+ } from "../environments/environment-repos.js";
+ import { resolveDeprecatedWorkspaceProvisionType } from "../environments/environment-response.js";
+ import { markTurnTraceSpan } from "../system/turn-trace.js";
++import { disabledThreadSkills } from "./thread-skill-policy.js";
+ import { sliceUtf16Head } from "@bb/text-utils";
+ 
+ const UPDATE_ENVIRONMENT_DIRECTORY_INSTRUCTIONS =
+@@ -68,6 +69,7 @@ interface ResolvePermissionEscalationArgs {
+ }
+ 
+ export interface ResolvedThreadRuntimeCommandConfig {
++  disabledSkillNames: string[];
+   additionalWorkspaceFolders: string[];
+   contributedEnv: HostDaemonContributedEnvEntry[];
+   dynamicTools: DynamicTool[];
+@@ -253,6 +255,19 @@ export async function resolveThreadRuntimeCommandConfig(
+       },
+     }),
+   );
++  const disabledSkillNames = disabledThreadSkills(
++    deps.db,
++    args.thread.id,
++    args.thread.providerId,
++  );
++  if (disabledSkillNames.length) {
++    contributedEnv.push({
++      name: "BB_THREAD_DISABLED_SKILLS",
++      value: JSON.stringify(disabledSkillNames),
++      source: { plugin: "skill-switchboard" },
++      reason: "Skills disabled for this thread or its ancestors",
++    });
++  }
+   markTurnTraceSpan("runtimeConfig.env");
+   const injectedSkillSources = (
+     await resolveSkillCatalog(deps, {
+@@ -339,6 +354,7 @@ export async function resolveThreadRuntimeCommandConfig(
+   });
+   markTurnTraceSpan("runtimeConfig.built");
+   return {
++    disabledSkillNames,
+     additionalWorkspaceFolders,
+     contributedEnv,
+     dynamicTools,
+diff --git a/apps/server/src/services/threads/thread-skill-policy.ts b/apps/server/src/services/threads/thread-skill-policy.ts
+new file mode 100644
+index 0000000..eb25a0b
+--- /dev/null
++++ b/apps/server/src/services/threads/thread-skill-policy.ts
+@@ -0,0 +1,70 @@
++import {
++  listPluginThreadMetadata,
++  listThreadAncestors,
++  type DbConnection,
++} from "@bb/db";
++import type { PromptInput } from "@bb/domain";
++import { selectedSkillMentions } from "@bb/skill-index";
++import { ApiError } from "../../errors.js";
++
++export const threadSkillProviders = ["codex", "claude-code"] as const;
++
++export function disabledThreadSkills(
++  db: DbConnection,
++  threadId: string,
++  providerId: string,
++): string[] {
++  const lineage = listThreadAncestors(db, [threadId])[0];
++  const ids = [threadId, ...(lineage?.ancestorIds ?? [])];
++  const rows = listPluginThreadMetadata(db, "skill-switchboard", ids);
++  if (rows.corruptThreadIds.length) {
++    throw new ApiError(
++      409,
++      "invalid_request",
++      "The thread skill settings could not be read.",
++    );
++  }
++  const names = new Set<string>();
++  const unsupported = !threadSkillProviders.some((id) => id === providerId);
++  const blockingRules: string[] = [];
++  for (const { metadata, threadId: owner } of rows.threads) {
++    for (const [key, disabled] of Object.entries(metadata)) {
++      if (disabled !== true || !key.startsWith("disable:")) continue;
++      const name = key.slice(8);
++      names.add(name);
++      if (unsupported || (providerId === "claude-code" && name.includes(":"))) {
++        blockingRules.push(name + " (" + owner + ")");
++      }
++    }
++  }
++  if (blockingRules.length) {
++    throw new ApiError(
++      409,
++      "invalid_request",
++      providerId +
++        " cannot start this thread because it cannot hide these disabled skills: " +
++        blockingRules.sort().join(", ") +
++        ". Open Thread & children in Skill Switchboard, enable each skill in the indicated thread, then retry.",
++    );
++  }
++  return [...names].sort();
++}
++
++export function checkSelectedThreadSkills(
++  names: readonly string[],
++  input: readonly PromptInput[],
++) {
++  if (!names.length) return;
++  for (const chunk of input) {
++    if (chunk.type !== "text") continue;
++    for (const mention of selectedSkillMentions(chunk)) {
++      if (names.includes(mention.resource.name)) {
++        throw new ApiError(
++          409,
++          "invalid_request",
++          "This thread has disabled skill " + mention.resource.name,
++        );
++      }
++    }
++  }
++}
+diff --git a/apps/server/test/thread-skill-policy.test.ts b/apps/server/test/thread-skill-policy.test.ts
+new file mode 100644
+index 0000000..10f1cdd
+--- /dev/null
++++ b/apps/server/test/thread-skill-policy.test.ts
+@@ -0,0 +1,78 @@
++import { skillInput } from "./helpers/prompt-input.js";
++import { expect, it } from "vitest";
++import {
++  createProject,
++  createThread,
++  noopNotifier,
++  patchThreadPluginMetadata,
++  upsertHost,
++} from "@bb/db";
++import { createMigratedConnection } from "@bb/db/testing";
++import {
++  disabledThreadSkills,
++  checkSelectedThreadSkills,
++} from "../src/services/threads/thread-skill-policy.js";
++
++it("resolves current parent and descendant settings independently of sibling sessions", () => {
++  const db = createMigratedConnection();
++  const host = upsertHost(db, noopNotifier, {
++    name: "test",
++    type: "persistent",
++  });
++  const { project } = createProject(db, noopNotifier, {
++    name: "test",
++    source: { type: "local_path", hostId: host.id, path: "/project" },
++  });
++  const create = (parentThreadId?: string) =>
++    createThread(db, noopNotifier, {
++      projectId: project.id,
++      providerId: "codex",
++      ...(parentThreadId ? { parentThreadId } : {}),
++    }).id;
++  const root = create();
++  const parent = create(root);
++  const sibling = create(root);
++  const child = create(parent);
++  const set = (threadId: string, name: string, off: boolean) =>
++    patchThreadPluginMetadata(db, {
++      threadId,
++      pluginId: "skill-switchboard",
++      set: off ? { ["disable:" + name]: true } : {},
++      remove: off ? [] : ["disable:" + name],
++    });
++  set(parent, "review", true);
++  set(child, "lint", true);
++  const grandchild = create(child);
++  expect(disabledThreadSkills(db, parent, "codex")).toEqual(["review"]);
++  expect(disabledThreadSkills(db, grandchild, "codex")).toEqual([
++    "lint",
++    "review",
++  ]);
++  expect(disabledThreadSkills(db, sibling, "codex")).toEqual([]);
++  expect(() => disabledThreadSkills(db, grandchild, "third-party")).toThrow(
++    "review (" + parent + ")",
++  );
++  expect(disabledThreadSkills(db, sibling, "third-party")).toEqual([]);
++  set(parent, "vendor:feature", true);
++  expect(() => disabledThreadSkills(db, grandchild, "claude-code")).toThrow(
++    "vendor:feature",
++  );
++  set(parent, "vendor:feature", false);
++  set(parent, "review", false);
++  expect(disabledThreadSkills(db, parent, "third-party")).toEqual([]);
++  expect(disabledThreadSkills(db, grandchild, "codex")).toEqual(["lint"]);
++  expect(() =>
++    checkSelectedThreadSkills(
++      disabledThreadSkills(db, grandchild, "codex"),
++      skillInput("lint"),
++    ),
++  ).toThrow("lint");
++  expect(() =>
++    checkSelectedThreadSkills(
++      disabledThreadSkills(db, sibling, "codex"),
++      skillInput("lint"),
++    ),
++  ).not.toThrow();
++  const text = { type: "text" as const, text: "/lint", mentions: [] };
++  expect(() => checkSelectedThreadSkills(["lint"], [text])).not.toThrow();
++});
+diff --git a/docs/api_to_audit.md b/docs/api_to_audit.md
+index d6fcdbf..4b5da0d 100644
+--- a/docs/api_to_audit.md
++++ b/docs/api_to_audit.md
+@@ -6513,3 +6513,7 @@ roots retain their manual order. Other sort modes retain their existing behavior
+ Before stabilizing, confirm that durable status transitions are the right
+ activity boundary for sidebar consumers, whether background activity should be
+ represented separately, and whether the legacy-zero sentinel should remain.
++
++## Thread skill exclusions
++
++`bb.server.experimental_threadSkillProviders` lists providers that the server build supports for inherited skill exclusions. The private Switchboard reads it before enabling a thread toggle. Audit after a bridge can advertise native exclusion support through the provider handshake.
+diff --git a/packages/host-daemon-contract/src/protocol.ts b/packages/host-daemon-contract/src/protocol.ts
+index 26b568a..5ee09cd 100644
+--- a/packages/host-daemon-contract/src/protocol.ts
++++ b/packages/host-daemon-contract/src/protocol.ts
+@@ -1,4 +1,4 @@
+-export const HOST_DAEMON_PROTOCOL_VERSION = 286 as const;
++export const HOST_DAEMON_PROTOCOL_VERSION = 287 as const;
+ 
+ export const HOST_DAEMON_DESKTOP_BROKER_PROOF_PROTOCOL_VERSION = 248 as const;
+ 
+diff --git a/packages/plugin-sdk/src/backend-contract.ts b/packages/plugin-sdk/src/backend-contract.ts
+index cf8e9f2..8f89d91 100644
+--- a/packages/plugin-sdk/src/backend-contract.ts
++++ b/packages/plugin-sdk/src/backend-contract.ts
+@@ -2096,6 +2096,8 @@ export interface PluginServerApi {
+    * `bb.storage`.
+    */
+   readonly experimental_dataDir: string;
++  /** Providers with per-session skill exclusion support in this server build. */
++  readonly experimental_threadSkillProviders?: readonly string[];
+ }
+ 
+ // ---------------------------------------------------------------------------
+diff --git a/plugins/plugin-api-docs/src/surfaces.ts b/plugins/plugin-api-docs/src/surfaces.ts
+index 31df3b7..55bf99b 100644
+--- a/plugins/plugin-api-docs/src/surfaces.ts
++++ b/plugins/plugin-api-docs/src/surfaces.ts
+@@ -1812,6 +1812,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
+           "Use bb's own API from plugin server code. With this, a plugin can:",
+         bullets: [
+           "Create threads attributed to the plugin, send messages, and manage projects and machines",
++          "Read bb.server.experimental_threadSkillProviders to discover which providers support inherited thread skill exclusions",
+           "Run plugin updates and provider CLI installs in the background and follow them to the end",
+           "Find plugin releases outside the saved version range and change the range to take one",
+           "Retry failed environment cleanup with recover: true after inspecting processes using the workspace",
+@@ -1829,6 +1830,7 @@ export const SURFACE_GROUPS: SurfaceGroup[] = [
+         apiSymbols: [
+           "BbPluginApi",
+           "PluginServerApi",
++          "experimental_threadSkillProviders",
+           "experimental_normalizeHostPath",
+           "experimental_resolveHostPath",
+           "experimental_isHostPathWithin",
+diff --git a/plugins/provider-claude-code/src/bridge/__tests__/skill-plugins.test.ts b/plugins/provider-claude-code/src/bridge/__tests__/skill-plugins.test.ts
+index 8dc697c..b4b163d 100644
+--- a/plugins/provider-claude-code/src/bridge/__tests__/skill-plugins.test.ts
++++ b/plugins/provider-claude-code/src/bridge/__tests__/skill-plugins.test.ts
+@@ -37,6 +37,20 @@ describe("claude skill plugins", () => {
+     return root;
+   }
+ 
++  it("filters injected skills for one thread without changing the shared staged directory", async () => {
++    const path = stageSkills("isolated");
++    const args = {
++      roots: [{ id: "r", path }],
++      cwd: baseDir,
++      claudeDir: baseDir,
++      pluginsRoot: createClaudeSkillPluginsRoot(baseDir),
++    };
++    expect(
++      await filterClaudeSkillRoots({ ...args, excludedNames: ["demo"] }),
++    ).toEqual([]);
++    expect(await filterClaudeSkillRoots(args)).toEqual(args.roots);
++  });
++
+   it("omits identical native skills per workspace without hiding different content with the same name", async () => {
+     const cwd = join(baseDir, "workspace");
+     const claudeDir = join(baseDir, "home", ".claude");
+diff --git a/plugins/provider-claude-code/src/bridge/bridge.ts b/plugins/provider-claude-code/src/bridge/bridge.ts
+index 119231c..2a1ab33 100644
+--- a/plugins/provider-claude-code/src/bridge/bridge.ts
++++ b/plugins/provider-claude-code/src/bridge/bridge.ts
+@@ -2965,6 +2965,13 @@ async function toClaudeSessionParams(
+       : assembleSkillPlugins(
+           await filterClaudeSkillRoots({
+             roots: configuredSkillRoots,
++            excludedNames: z
++              .array(z.string())
++              .parse(
++                JSON.parse(
++                  params.options.envVars?.BB_THREAD_DISABLED_SKILLS ?? "[]",
++                ),
++              ),
+             cwd: params.cwd,
+             pluginsRoot: requireSkillPluginsRoot(),
+             claudeDir: claudeSkillsConfigDirectory(
+diff --git a/plugins/provider-claude-code/src/bridge/session-options.ts b/plugins/provider-claude-code/src/bridge/session-options.ts
+index c69a1af..b662329 100644
+--- a/plugins/provider-claude-code/src/bridge/session-options.ts
++++ b/plugins/provider-claude-code/src/bridge/session-options.ts
+@@ -248,7 +248,16 @@ export function buildSessionOptions(
+     ? (params.additionalWorkspaceWriteRoots ?? []).filter(isExistingDirectory)
+     : [];
+   const pathToClaudeCodeExecutable = resolveClaudeCodeExecutable({ env });
++  const disabled: unknown = JSON.parse(env.BB_THREAD_DISABLED_SKILLS ?? "[]");
+   const flagSettings = buildFlagSettings(params);
++  const skillOverrides =
++    Array.isArray(disabled) && disabled.length
++      ? Object.fromEntries(
++          disabled
++            .filter((name): name is string => typeof name === "string")
++            .map((name) => [name, "off" as const]),
++        )
++      : undefined;
+   const effort =
+     params.reasoningLevel === undefined
+       ? undefined
+@@ -267,7 +276,9 @@ export function buildSessionOptions(
+     allowBypassPermissions: params.permissionScope === "full",
+     ...(effort !== undefined ? { effort } : {}),
+     ...(effort !== undefined ? { thinking: SUMMARIZED_ADAPTIVE_THINKING } : {}),
+-    settings: flagSettings,
++    settings: skillOverrides
++      ? { ...flagSettings, skillOverrides }
++      : flagSettings,
+     ...(extraArgs ? { extraArgs } : {}),
+     ...(pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable } : {}),
+     ...(params.plugins ? { plugins: params.plugins } : {}),
+diff --git a/plugins/provider-claude-code/src/bridge/skill-plugins.ts b/plugins/provider-claude-code/src/bridge/skill-plugins.ts
+index 67453bf..a66aaaf 100644
+--- a/plugins/provider-claude-code/src/bridge/skill-plugins.ts
++++ b/plugins/provider-claude-code/src/bridge/skill-plugins.ts
+@@ -110,6 +110,7 @@ export async function filterClaudeSkillRoots(args: {
+   cwd: string;
+   pluginsRoot: string;
+   claudeDir: string;
++  excludedNames?: readonly string[];
+ }): Promise<ClaudeSkillPluginRoot[]> {
+   const nativeRoots = [join(args.claudeDir, "skills")];
+   let directory = args.cwd;
+@@ -149,6 +150,7 @@ export async function filterClaudeSkillRoots(args: {
+       boundaryPath: null,
+     });
+     const retained = files.filter((file) => {
++      if (args.excludedNames?.includes(file.name)) return false;
+       if (seen.has(identity(file))) return false;
+       seen.add(identity(file));
+       return true;
+diff --git a/plugins/provider-codex/src/bridge/bridge.daybreak.test.ts b/plugins/provider-codex/src/bridge/bridge.daybreak.test.ts
+index cce6283..298af5e 100644
+--- a/plugins/provider-codex/src/bridge/bridge.daybreak.test.ts
++++ b/plugins/provider-codex/src/bridge/bridge.daybreak.test.ts
+@@ -286,3 +286,28 @@ it("does not hold a turn for the model list on a thread with no Daybreak choice"
+     "cyberAccessProgram",
+   );
+ }, 30_000);
++
++it("adds per-thread skill exclusions to the effective Codex settings", async () => {
++  useScript({
++    configRead: {
++      config: { skills: { config: [{ name: "existing", enabled: false }] } },
++    },
++  });
++  await request("thread/start", {
++    threadId: THREAD_ID,
++    cwd: workspaceDir,
++    instructionMode: "append",
++    options: {
++      ...FULL_ACCESS_SESSION_OPTIONS,
++      envVars: { BB_THREAD_DISABLED_SKILLS: '["private-skill"]' },
++    },
++  });
++  expect(childRequests("thread/start")[0]).toMatchObject({
++    config: {
++      "skills.config": [
++        { name: "existing", enabled: false },
++        { name: "private-skill", enabled: false },
++      ],
++    },
++  });
++});
+diff --git a/plugins/provider-codex/src/bridge/bridge.ts b/plugins/provider-codex/src/bridge/bridge.ts
+index 38e6984..2c51e1e 100644
+--- a/plugins/provider-codex/src/bridge/bridge.ts
++++ b/plugins/provider-codex/src/bridge/bridge.ts
+@@ -1481,6 +1481,37 @@ async function constructThreadSession(
+       instructionMode: args.instructionMode,
+       options: decoded.sessionOptions,
+     });
++    const excluded = z
++      .array(z.string())
++      .parse(
++        JSON.parse(
++          decoded.sessionOptions.envVars?.BB_THREAD_DISABLED_SKILLS ?? "[]",
++        ),
++      );
++    let config = preparedGitRoots.config ?? undefined;
++    if (excluded.length) {
++      const effective = await connection.request({
++        method: "config/read",
++        params: { cwd: args.cwd },
++        resultSchema: z.object({
++          config: z.object({
++            skills: z
++              .object({
++                config: z.array(z.record(z.string(), z.json())).nullish(),
++              })
++              .nullish(),
++          }),
++        }),
++        timeoutMs: CHILD_REQUEST_TIMEOUT_MS,
++      });
++      config = {
++        ...config,
++        "skills.config": [
++          ...(effective.config.skills?.config ?? []),
++          ...excluded.map((name) => ({ name, enabled: false })),
++        ],
++      };
++    }
+     const sharedConstructionParams = {
+       approvalPolicy: preparedGitRoots.permissionSettings.approvalPolicy,
+       approvalsReviewer: preparedGitRoots.permissionSettings.approvalsReviewer,
+@@ -1489,7 +1520,7 @@ async function constructThreadSession(
+       ...instructionOverrides,
+       model: decoded.sessionOptions.model ?? undefined,
+       serviceTier: toCodexServiceTier(decoded.sessionOptions.serviceTier),
+-      config: preparedGitRoots.config ?? undefined,
++      config,
+       ...(dynamicTools && dynamicTools.length > 0 ? { dynamicTools } : {}),
+     };
+ 

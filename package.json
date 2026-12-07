@@ -1,0 +1,57 @@
+{
+  "name": "bb-plugin-skill-switchboard",
+  "version": "0.1.0",
+  "type": "module",
+  "keywords": [
+    "bb-plugin"
+  ],
+  "engines": {
+    "bb": ">=0.51",
+    "bbPluginSdk": ">=0.6.216"
+  },
+  "bb": {
+    "name": "Skill Switchboard",
+    "description": "Browse skills by author and manage global, directory and inherited thread settings.",
+    "branding": {
+      "icon": "SlidersHorizontal"
+    },
+    "server": "./server.ts",
+    "app": "./app.tsx"
+  },
+  "dependencies": {
+    "@radix-ui/react-slot": "^1.5.0",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "skills": "1.10.1",
+    "tailwind-merge": "^3.7.0",
+    "yaml": "2.9.1",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@get-bb/plugin-sdk": "0.6.216",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "typescript": "^5.7.0"
+  },
+  "private": true,
+  "scripts": {
+    "build": "bb plugin build && node scripts/clean-source-map.mjs",
+    "test": "node --test inventory.test.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "files": [
+    "app.tsx",
+    "server.ts",
+    "authors.mjs",
+    "inventory.mjs",
+    "inventory.test.mjs",
+    "components.json",
+    "components/ui/*.tsx",
+    "lib/utils.ts",
+    "tsconfig.json",
+    "scripts/clean-source-map.mjs",
+    "skills/skill-switchboard/SKILL.md",
+    "runtime/bb-0.51.0.patch",
+    "docs/skill-switchboard.png"
+  ]
+}
