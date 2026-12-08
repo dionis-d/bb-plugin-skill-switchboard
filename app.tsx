@@ -94,8 +94,17 @@ function ProjectPicker({ value, onChange }: { value: string; onChange: (id: stri
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
-    rpc.call("projects").then(items => { if (current) { setProjects(items); setError(""); } },
-      cause => { if (current) setError(String(cause)); });
+    rpc.call("projects").then(items => {
+      if (!current) return;
+      const seen = new Set<string>();
+      const repeated = new Set<string>();
+      for (const { name } of items) {
+        if (seen.has(name)) repeated.add(name);
+        seen.add(name);
+      }
+      setProjects(items.map(({ id, name }) => ({ id, name: repeated.has(name) ? name + " (" + id + ")" : name })));
+      setError("");
+    }, cause => { if (current) setError(String(cause)); });
     return () => { current = false; };
   }, [rpc]);
   return <div className="mt-4">
