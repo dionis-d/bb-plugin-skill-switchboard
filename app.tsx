@@ -4,7 +4,9 @@ import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import type { contract, SkillRow, Selection } from "./server";
 
-function Skills({ target, openThread }: { target: Selection; openThread: (id: string) => void }) {
+type CatalogTarget = { scope: "catalog"; projectId: string };
+
+function Skills({ target, openThread }: { target: Selection | CatalogTarget; openThread: (id: string) => void }) {
   const rpc = useRpc<typeof contract>();
   const [rows, setRows] = useState<SkillRow[] | null>(null);
   const [threadInfo, setThreadInfo] = useState<{ supported: boolean; provider: string; runtimeAvailable: boolean } | null>(null);
@@ -18,7 +20,7 @@ function Skills({ target, openThread }: { target: Selection; openThread: (id: st
     const request = ++version.current;
     try {
       const [next, info] = await Promise.all([
-        rpc.call("list", target),
+        target.scope === "catalog" ? rpc.call("projectSkills", { projectId: target.projectId }) : rpc.call("list", target),
         target.scope === "thread" ? rpc.call("threadInfo", {threadId: target.threadId}) : null,
       ]);
       if (request === version.current && info) setThreadInfo(info);
@@ -30,6 +32,7 @@ function Skills({ target, openThread }: { target: Selection; openThread: (id: st
   useEffect(() => { void refresh(); return () => { version.current++; }; }, [refresh]);
   useRealtime("changed", refresh);
   async function toggle(row: SkillRow, enabled: boolean) {
+    if (target.scope === "catalog") return;
     setBusy(row.name);
     try { await rpc.call("toggle", { ...target, name: row.name, enabled }); await refresh(); }
     catch (cause) { await refresh(); setError(String(cause)); }
@@ -75,7 +78,7 @@ function Skills({ target, openThread }: { target: Selection; openThread: (id: st
           {row.paths.map(path => <div key={path} className="my-1 break-all font-mono text-xs text-muted-foreground">{path}</div>)}
         </details>
         <span className="text-sm text-muted-foreground">{busy === row.name ? "Saving…" : row.state}</span>
-        {row.inheritedFrom ? <small>Inherited from <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></small> : row.unavailableReason && row.state === "enabled" ? <small>{row.unavailableReason}</small> : row.state === "conflict" ? <small>Both copies exist. Check the paths before restoring.</small> :
+        {target.scope === "catalog" ? null : row.inheritedFrom ? <small>Inherited from <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></small> : row.unavailableReason && row.state === "enabled" ? <small>{row.unavailableReason}</small> : row.state === "conflict" ? <small>Both copies exist. Check the paths before restoring.</small> :
           <>{row.state !== "enabled" && <Button size="sm" variant="outline" aria-label={"Enable " + row.name} disabled={!!busy || (target.scope === "thread" && threadSupport !== true && row.state !== "disabled")} onClick={() => toggle(row, true)}>Enable</Button>}
             {row.state !== "disabled" && <Button size="sm" variant="outline" aria-label={"Disable " + row.name} disabled={!!busy || (target.scope === "thread" && threadSupport !== true)} onClick={() => toggle(row, false)}>Disable</Button>}</>}
       </li>)}
@@ -83,6 +86,27 @@ function Skills({ target, openThread }: { target: Selection; openThread: (id: st
     </section>)}
     {rows && visible?.length === 0 && <p>{rows.length ? "No matching skills." : "No installed skills found here."}</p>}
   </section>;
+}
+
+function ProjectPicker({ value, onChange }: { value: string; onChange: (id: string) => void }) {
+  const rpc = useRpc<typeof contract>();
+  const [projects, setProjects] = useState<{ id: string; name: string }[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    rpc.call("projects").then(items => { if (current) { setProjects(items); setError(""); } },
+      cause => { if (current) setError(String(cause)); });
+    return () => { current = false; };
+  }, [rpc]);
+  return <div className="mt-4">
+    <select aria-label="BB project" value={value} disabled={!projects?.length}
+      className="w-full rounded-md border border-input bg-background p-2 text-sm"
+      onChange={event => onChange(event.target.value)}>
+      <option value="">{error ? "Projects unavailable" : !projects ? "Loading projects..." : projects.length ? "Choose a BB project" : "No BB projects found"}</option>
+      {projects?.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+    </select>
+    {error && <p role="alert">{error}</p>}
+  </div>;
 }
 
 const globalTarget: Selection = { scope: "global", directory: "" };
@@ -93,7 +117,7 @@ function Switchboard() {
   const [pickerError, setPickerError] = useState("");
   const [scope, setScope] = useState<Selection["scope"]>("global");
   const [directory, setDirectory] = useState("");
-  const [target, setTarget] = useState<Selection | null>(globalTarget);
+  const [target, setTarget] = useState<Selection | CatalogTarget | null>(globalTarget);
   useEffect(() => {
     if (scope !== "thread") return;
     let current = true;
@@ -124,14 +148,16 @@ function Switchboard() {
         <Button disabled={!threadSearch.trim()}>Open</Button>
       </form>}
       {scope === "thread" && pickerError && <p role="alert">{pickerError}</p>}
+      {scope === "project" && <ProjectPicker value={target?.scope === "catalog" ? target.projectId : ""}
+        onChange={id => { setDirectory(""); setTarget(id ? { scope: "catalog", projectId: id } : null); }} />}
       {(scope === "project" || scope === "folder") && <form className="mt-4 flex gap-2" onSubmit={event => {
         event.preventDefault(); setTarget({ scope, directory: directory.trim() });
       }}>
-        <Input aria-label="Absolute directory path" placeholder={scope === "project" ? "Absolute project directory" : "Directory containing skill folders"}
+        <Input aria-label="Absolute directory path" placeholder={scope === "project" ? "Or enter an absolute project directory" : "Directory containing skill folders"}
           value={directory} onChange={e => { setDirectory(e.target.value); setTarget(null); }} />
         <Button type="submit" disabled={!directory.trim()}>Open</Button>
       </form>}
-      {target && <Skills key={target.scope === "thread" ? target.threadId : target.scope + target.directory} target={target} openThread={openThread} />}
+      {target && <Skills key={target.scope === "catalog" ? "project:" + target.projectId : target.scope === "thread" ? target.threadId : target.scope + target.directory} target={target} openThread={openThread} />}
     </div>
   </main>;
 }
