@@ -34,6 +34,9 @@ function shellReads(item, record) {
   // Match read commands at command boundaries. Echoed paths, inventories and
   // citations in tool output are common in threads discussing skills.
   const script = command.replace(/^.*?\s(?:-Command|-lc|-c)\s+(['"])([\s\S]*)\1$/i, '$2');
+  // Multiline scripts and quoted compound commands can embed examples or
+  // here-documents. Their output cannot confirm which command produced it.
+  if (/[\r\n]/.test(script) || (script.includes(';') && /['"`\\]/.test(script))) return;
   // A line comment can contain paths and even semicolons that look like commands.
   // Preserve quoted operands (including '#' in a path) while removing comments.
   const uncommented = script.replace(/"[^"\r\n]*"|'[^'\r\n]*'|(?<!\S)#[^\r\n]*/g,
@@ -73,8 +76,12 @@ function classify({seq, type, data}) {
       if (resource?.source === 'skill' || resource?.kind === 'skill') record(resource.name, 'requested');
     }
     const text = typeof part === 'string' ? part : part?.text;
-    const block = typeof text === 'string' && text.trim().match(/^<skill>\s*<name>([^<]+)<\/name>\s*<path>([^<]+)<\/path>\s*([\s\S]+)<\/skill>$/);
-    if (block && fileSkill(block[2]) && block[3].trim()) record(block[1], 'loaded');
+    if (typeof text !== 'string' || !text.trimEnd().endsWith('</skill>')) return;
+    const blocks = text.trim().split('</skill>').slice(0, -1).map(part =>
+      part.trim().match(/^<skill>\s*<name>([^<]+)<\/name>\s*<path>([^<]+)<\/path>\s*([\s\S]+)$/));
+    if (blocks.every(block => block && fileSkill(block[2]) && block[3].trim())) {
+      for (const block of blocks) record(block[1], 'loaded');
+    }
   }
   if (type === 'client/turn/requested') {
     for (const part of data.input ?? []) input(part);
