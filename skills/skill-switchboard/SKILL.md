@@ -3,6 +3,8 @@ name: skill-switchboard
 description: Browse and filter installed skills by author in BB, and manage global, directory or inherited thread skill settings.
 ---
 
+Open **Skill usage** in the BB sidebar to see recorded load events and distinct thread counts across up to 200 threads.
+
 Open **Skill Switchboard** in the BB sidebar to filter by author and skill name. Choose **Global**, **Project**, **Skills folder** or **Thread & children**.
 
 Use `bb plugin run skill-switchboard list` with `--global`, `--project <absolute-directory>`, `--folder <absolute-skills-directory>` or `--thread <thread-id>`. Use the exact name from the list with `enable <name>` or `disable <name>` and the same scope flag.

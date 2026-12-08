@@ -1,3 +1,4 @@
+import { SkillUsage } from "./skill-usage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { definePluginApp, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import { Button } from "./components/ui/button";
@@ -136,5 +137,6 @@ function Switchboard() {
   </main>;
 }
 export default definePluginApp(app => {
+  app.slots.navPanel({ id: "skill-usage", title: "Skill usage", icon: "ChartColumn", path: "skill-usage", component: SkillUsage });
   app.slots.navPanel({ id: "skills", title: "Skill Switchboard", icon: "SlidersHorizontal", path: "skills", component: Switchboard });
 });
