@@ -2,6 +2,8 @@
 
 Open **Skill Switchboard** in the BB sidebar. Choose an author from **All authors**, type part of a skill name, and expand a row to see its installation paths. A skill can appear under each of its declared authors. When author metadata is missing, the plugin uses the repository owner recorded by the skills CLI and labels that group **source owner**. Unattributed skills appear under **Unknown author**.
 
+In **Project**, choose a BB project to inspect its project-scoped skills by name, author and installation path. To enable or disable local copies, enter the absolute project directory and select **Open**.
+
 | View | What a switch changes |
 | --- | --- |
 | Global | Installed copies on the BB server machine |

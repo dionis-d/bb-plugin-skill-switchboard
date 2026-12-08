@@ -21,6 +21,8 @@ const row = z.object({
 export type SkillRow = z.infer<typeof row>;
 export type Selection = z.output<typeof target>;
 export const contract = defineRpcContract({
+  projects: { input: z.null(), output: z.array(z.object({ id: z.string(), name: z.string() })) },
+  projectSkills: { input: z.object({ projectId: z.string().min(1).max(128) }), output: z.array(row) },
   usagePage: {
     input: z.object({ threadId, after: z.number().int().nonnegative() }),
     output: z.object({
@@ -39,6 +41,45 @@ export const contract = defineRpcContract({
 
 export default function register(bb: BbPluginApi) {
   const supportedProviders = (bb.server as typeof bb.server & { experimental_threadSkillProviders?: readonly string[] }).experimental_threadSkillProviders ?? [];
+  async function catalogRows(workspace: { projectId: string; environmentId: string | null }, provider?: string) {
+    const [catalog, global] = await Promise.all([
+      bb.sdk.skills.list(workspace),
+      provider ? inventory({ scope: "global", directory: "" }) : [],
+    ]);
+    const byPath = new Map<string, string[]>();
+    for (const item of global) for (const path of item.paths) byPath.set(join(path, "SKILL.md"), item.authors);
+    const groups = new Map<string, SkillRow>();
+    for (const skill of catalog.skills) {
+      if (provider ? skill.providers.length && !skill.providers.includes(provider) : !skill.scope.endsWith("-project")) continue;
+      const group = groups.get(skill.name) ?? { name: skill.name, paths: [], authors: [], state: "enabled" } as SkillRow;
+      group.paths.push(skill.filePath);
+      if (provider === "claude-code" && skill.name.includes(":")) {
+        group.unavailableReason = "Claude Code manages this skill through its provider plugin.";
+      }
+      let authors: string[] | undefined;
+      if (skill.scope === "bb-user" || skill.scope === "bb-builtin") {
+        authors = byPath.get(skill.filePath);
+        if (!authors) {
+          const actual = await realpath(skill.filePath).catch(() => null);
+          if (actual) authors = byPath.get(actual) ?? await declaredAuthors(actual).catch(() => []);
+        }
+      } else if (skill.scope === "plugin" || skill.scope.endsWith("-project")) {
+        // Provider installations can live on a different host.
+        const content = await bb.sdk.skills.getContent({
+          ...workspace,
+          skillId: skill.id, path: "SKILL.md",
+        }).catch(() => null);
+        if (content) authors = authorsFromText(content.content.slice(0, 32768));
+      }
+      if (!authors?.length && skill.registrySkillId?.includes("/")) {
+        authors = [skill.registrySkillId.split("/")[0] + " (source owner)"];
+      }
+      if (authors) group.authors = [...new Set([...group.authors, ...authors.filter(author => author !== "Unknown author")])];
+      groups.set(skill.name, group);
+    }
+    return groups;
+  }
+
   async function threadRows(id: string) {
     const thread = await bb.sdk.threads.get({ threadId: id });
     const lineage = await bb.sdk.threads.experimental_listAncestors({ threadIds: [id] });
@@ -53,47 +94,17 @@ export default function register(bb: BbPluginApi) {
         }
       }
     }
-    const [catalog, global] = await Promise.all([
-      bb.sdk.skills.list({ projectId: thread.projectId, environmentId: thread.environmentId }),
-      inventory({ scope: "global", directory: "" }),
-    ]);
-    const byPath = new Map<string, string[]>();
-    for (const item of global) for (const path of item.paths) byPath.set(join(path, "SKILL.md"), item.authors);
-    const groups = new Map<string, SkillRow>();
-    for (const skill of catalog.skills) {
-      if (skill.providers.length && !skill.providers.includes(thread.providerId)) continue;
-      const group = groups.get(skill.name) ?? { name: skill.name, paths: [], authors: [], state: "enabled" } as SkillRow;
-      group.paths.push(skill.filePath);
-      if (thread.providerId === "claude-code" && skill.name.includes(":")) {
-        group.unavailableReason = "Claude Code manages this skill through its provider plugin.";
-      }
-      let authors: string[] | undefined;
-      if (skill.scope === "bb-user" || skill.scope === "bb-builtin") {
-        authors = byPath.get(skill.filePath);
-        if (!authors) {
-          const actual = await realpath(skill.filePath).catch(() => null);
-          if (actual) authors = byPath.get(actual) ?? await declaredAuthors(actual).catch(() => []);
-        }
-      } else if (skill.scope === "plugin" || skill.scope.endsWith("-project")) {
-        // Provider installations can live on a different host.
-        const content = await bb.sdk.skills.getContent({
-          projectId: thread.projectId, environmentId: thread.environmentId,
-          skillId: skill.id, path: "SKILL.md",
-        }).catch(() => null);
-        if (content) authors = authorsFromText(content.content.slice(0, 32768));
-      }
-      if (!authors?.length && skill.registrySkillId?.includes("/")) {
-        authors = [skill.registrySkillId.split("/")[0] + " (source owner)"];
-      }
-      if (authors) group.authors = [...new Set([...group.authors, ...authors.filter(author => author !== "Unknown author")])];
-      groups.set(skill.name, group);
-    }
+    const groups = await catalogRows({ projectId: thread.projectId, environmentId: thread.environmentId }, thread.providerId);
     for (const [name, owner] of rules) {
       const row = groups.get(name) ?? { name, paths: [], authors: [], state: "disabled" } as SkillRow;
       row.state = "disabled";
       if (owner !== id) row.inheritedFrom = owner;
       groups.set(name, row);
     }
+    return sortedRows(groups);
+  }
+
+  function sortedRows(groups: Map<string, SkillRow>) {
     return [...groups.values()].map(row => ({ ...row, authors: row.authors.length ? row.authors : ["Unknown author"] })).sort((a,b) => a.name.localeCompare(b.name));
   }
 
@@ -114,6 +125,9 @@ export default function register(bb: BbPluginApi) {
     return true;
   }
   bb.rpc.register(contract, {
+    projects: async () => (await bb.sdk.projects.list()).map(({ id, name }) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    projectSkills: async ({ projectId }) => sortedRows(await catalogRows({ projectId, environmentId: null })),
     usagePage: async ({ threadId, after }) => {
       const events = await bb.sdk.threads.events.list({
         threadId, afterSeq: String(after), order: "asc", limit: "64",
