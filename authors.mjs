@@ -1,13 +1,37 @@
-import { readFile, open, realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { parse } from "yaml";
 
+const MAX_LOCK_BYTES = 4 * 1024 * 1024;
+
+async function readMetadata(path, limit, allowPrefix = false) {
+  const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || (!allowPrefix && info.size > limit)) return null;
+    const bytes = Buffer.alloc(Math.min(info.size, limit));
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(bytes, offset, bytes.length - offset, offset);
+      if (!bytesRead) break;
+      offset += bytesRead;
+    }
+    return bytes.toString("utf8", 0, offset);
+  } finally {
+    await file.close();
+  }
+}
+
 async function readLock(path) {
   try {
-    return JSON.parse(await readFile(path, "utf8")).skills ?? {};
+    const text = await readMetadata(path, MAX_LOCK_BYTES);
+    if (!text) return null;
+    const skills = JSON.parse(text)?.skills;
+    return skills && typeof skills === "object" && !Array.isArray(skills) ? skills : null;
   } catch (error) {
-    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+    if (["ENOENT", "ENOTDIR", "EACCES", "EPERM", "EISDIR"].includes(error.code) || error instanceof SyntaxError) return null;
     throw error;
   }
 }
@@ -37,12 +61,8 @@ export function authorsFromText(text) {
 }
 
 export async function declaredAuthors(path) {
-  const file = await open(path, "r");
-  try {
-    const bytes = Buffer.alloc(32768);
-    const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-    return authorsFromText(bytes.toString("utf8", 0, bytesRead));
-  } finally { await file.close(); }
+  const prefix = await readMetadata(path, 32768, true);
+  return prefix ? authorsFromText(prefix) : [];
 }
 
 export async function addAuthors(rows, entries, selection) {
@@ -54,7 +74,7 @@ export async function addAuthors(rows, entries, selection) {
     list.push(join(item.parked ? item.backup : item.path, "SKILL.md"));
     locations.set(item.name, list);
   }
-  return Promise.all(rows.map(async row => {
+  async function readRow(row) {
     const authors = new Set();
     for (const path of locations.get(row.name)) {
       try {
@@ -73,5 +93,11 @@ export async function addAuthors(rows, entries, selection) {
       }
     }
     return { ...row, authors: authors.size ? [...authors].sort() : ["Unknown author"] };
-  }));
+  }
+  const result = [];
+  // Limit simultaneous open manifests in large installations.
+  for (let start = 0; start < rows.length; start += 32) {
+    result.push(...await Promise.all(rows.slice(start, start + 32).map(readRow)));
+  }
+  return result;
 }

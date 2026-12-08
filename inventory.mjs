@@ -40,7 +40,7 @@ async function skillRoots({ scope, directory }) {
       if (scope === "folder") throw new Error("Choose Global to manage global installations.");
       return false;
     }
-    return within(base, root);
+    return within(base, root) && (scope === "folder" || relative(base, root) !== "");
   });
 }
 
@@ -122,6 +122,10 @@ async function ensureParent(base, path) {
 }
 
 async function move(from, to, base) {
+  const sourceParent = dirname(from);
+  if (relative(sourceParent, await realpath(sourceParent)) !== "") {
+    throw new Error("Skill source parent is redirected: " + sourceParent);
+  }
   await ensureParent(base, to);
   if (await optional(lstat(to))) throw new Error("Destination already exists: " + to);
   await rename(from, to);

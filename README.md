@@ -19,13 +19,23 @@ The pinned `skills` npm package supplies the agent directory registry. Project d
 
 **Disable** moves the skill directory or link into a sibling directory. For example, `.claude/skills/demo` moves to `.claude/.skills.bb-disabled/demo`. **Enable** restores the original path, including local edits. If an installer recreates the original while the skill is disabled, both copies are kept and the view shows a conflict. Compare their contents before choosing which to keep. To recover manually after removing the plugin, move a parked entry back to its unoccupied original path.
 
+## Access and privacy
+
+Use the plugin with trusted BB users and directories. Anyone permitted to use its controls can request a directory on the BB server and switch skills with the server account?s filesystem permissions. Disk changes also affect other agents using that installation. A skills switch controls discovery and leaves the underlying files readable to anyone with filesystem access.
+
+The plugin reads skill manifests and skills CLI lockfiles locally. Its panel can expose installation paths, authors, thread titles and thread IDs to people using that BB instance. Thread exclusions persist as BB thread metadata. Use a demo workspace for public screenshots.
+
 ## Thread settings
 
-Choose a thread by title or ID. The private runtime supports Codex and Claude Code. A descendant inherits exclusions from every ancestor. Follow the thread link beside an inherited skill to re-enable it at its source. This setting takes effect on a new provider session. Previously supplied skill content can remain in conversation history.
+Choose a thread by title or ID. The patched runtime supports Codex and Claude Code. A descendant inherits exclusions from every ancestor. Follow the thread link beside an inherited skill to re-enable it at its source. This setting takes effect on a new provider session. Previously supplied skill content can remain in conversation history.
 
-When a provider cannot hide an inherited skill, BB blocks the start before dispatch. The plugin view lists the skills and links to the threads where they were disabled. Re-enable them there and retry. Claude Code manages its own namespaced plugin skills at plugin level. Stock BB can show a thread catalog and identifies when thread switches require the private runtime.
+When a provider cannot hide an inherited skill, BB blocks the start before dispatch. The plugin view lists the skills and links to the threads where they were disabled. Re-enable them there and retry. Claude Code manages its own namespaced plugin skills at plugin level. Stock BB can show a thread catalog and identifies when thread switches require the patched runtime.
 
-## Installation
+## Installation from the BB marketplace
+
+Find **Skill Switchboard** in BB?s plugin marketplace and select **Install**. Open it from the sidebar. Global, Project and Skills folder switches work on stock BB. Thread & children can list the thread catalog on stock BB. Enforcing per-thread exclusions requires the optional runtime patch described below.
+
+## Build from source
 
 Use BB 0.51 or later, Plugin SDK 0.6.216 or later, and Node.js 22.20 or later.
 
@@ -37,7 +47,7 @@ npm run build
 bb plugin install . --yes
 ```
 
-To rebuild the private runtime, apply the [runtime patch](runtime/bb-0.51.0.patch) to a clean BB source checkout at tag `desktop-v0.51.0`. With the plugin directory beside the BB checkout, run these commands from the BB checkout.
+To rebuild the patched runtime, apply the [runtime patch](runtime/bb-0.51.0.patch) to a clean BB source checkout at tag `desktop-v0.51.0`. With the plugin directory beside the BB checkout, run these commands from the BB checkout.
 
 ```powershell
 git apply ../bb-plugin-skill-switchboard/runtime/bb-0.51.0.patch
@@ -45,7 +55,7 @@ pnpm install --frozen-lockfile
 pnpm --filter @bb/desktop run package:win
 ```
 
-At your planned restart, quit the running BB desktop app and open `apps/desktop/release/win-unpacked/bb.exe` from the private build using your usual BB environment.
+To activate this optional build, quit the running BB desktop app at a planned restart and open `apps/desktop/release/win-unpacked/bb.exe` from the patched build using your usual BB environment.
 
 ## CLI
 

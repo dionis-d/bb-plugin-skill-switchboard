@@ -48,7 +48,7 @@ function Skills({ target, openThread }: { target: Selection; openThread: (id: st
     {blocked.length > 0 && <div className="mb-3 rounded-md border border-border p-3 text-sm" role="alert">
       <strong>{threadInfo?.provider} cannot start this thread.</strong> It cannot hide the following skills. Re-enable them where they were disabled, then retry.
       <ul className="mt-2 list-inside list-disc">{blocked.map(row => <li key={row.name}>{row.name}
-        {row.inheritedFrom ? <> · <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></> : " · this thread"}
+        {row.inheritedFrom ? <> Â· <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></> : " Â· this thread"}
       </li>)}</ul>
     </div>}
     {target.scope === "thread" && !blocked.length && <p className="mb-3 text-sm">{threadSupport === false

@@ -102,3 +102,40 @@ test("author groups prefer frontmatter and retain attribution while parked", asy
   const rows = await inventory(project);
   assert.deepEqual(rows.map(row => row.authors), [["Ada"], ["team (source owner)"]]);
 });
+
+test("unusable lock metadata does not prevent listing or switching skills", async t => {
+  const project = await fixture(t);
+  await install(join(project.directory, ".agents/skills"));
+  const lock = join(project.directory, "skills-lock.json");
+  const entries = { demo: { sourceType: "github", source: "team/repo" } };
+  for (const text of ["null", "{", JSON.stringify({ skills: entries, padding: "x".repeat(4 * 1024 * 1024) })]) {
+    await writeFile(lock, text);
+    const [row] = await inventory(project);
+    assert.deepEqual(row.authors, ["Unknown author"]);
+  }
+  await setEnabled(project, "demo", false);
+  assert.equal((await inventory(project))[0].state, "disabled");
+});
+
+test("a collection pointing at the project itself stays outside project switches", async t => {
+  const project = await fixture(t);
+  await mkdir(join(project.directory, ".agents"));
+  await install(project.directory);
+  await symlink(project.directory, join(project.directory, ".agents/skills"),
+    process.platform === "win32" ? "junction" : "dir");
+  assert.deepEqual(await inventory(project), []);
+  await assert.rejects(setEnabled(project, "demo", false), /no longer exists/);
+  assert.equal(await readFile(join(project.directory, "demo/SKILL.md"), "utf8"), manifest);
+});
+
+test("a redirected parking directory cannot receive project writes", async t => {
+  const project = await fixture(t);
+  const other = await fixture(t);
+  const agentDir = join(project.directory, ".agents");
+  const skill = await install(join(agentDir, "skills"));
+  await symlink(other.directory, join(agentDir, ".skills.bb-disabled"),
+    process.platform === "win32" ? "junction" : "dir");
+  await assert.rejects(setEnabled(project, "demo", false), /real directory/);
+  assert.equal(await readFile(join(skill, "SKILL.md"), "utf8"), manifest);
+  await assert.rejects(lstat(join(other.directory, "demo")), {code: "ENOENT"});
+});

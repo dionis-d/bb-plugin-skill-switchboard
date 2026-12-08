@@ -59,12 +59,15 @@ export default function register(bb: BbPluginApi) {
       if (thread.providerId === "claude-code" && skill.name.includes(":")) {
         group.unavailableReason = "Claude Code manages this skill through its provider plugin.";
       }
-      let authors = byPath.get(skill.filePath);
-      if (!authors && ["bb-user", "bb-builtin", "plugin"].includes(skill.scope)) {
-        const actual = await realpath(skill.filePath).catch(() => null);
-        if (actual) authors = byPath.get(actual) ?? await declaredAuthors(actual).catch(() => []);
-      }
-      if (!authors?.length && skill.scope.endsWith("-project")) {
+      let authors: string[] | undefined;
+      if (skill.scope === "bb-user" || skill.scope === "bb-builtin") {
+        authors = byPath.get(skill.filePath);
+        if (!authors) {
+          const actual = await realpath(skill.filePath).catch(() => null);
+          if (actual) authors = byPath.get(actual) ?? await declaredAuthors(actual).catch(() => []);
+        }
+      } else if (skill.scope === "plugin" || skill.scope.endsWith("-project")) {
+        // Provider installations can live on a different host.
         const content = await bb.sdk.skills.getContent({
           projectId: thread.projectId, environmentId: thread.environmentId,
           skillId: skill.id, path: "SKILL.md",

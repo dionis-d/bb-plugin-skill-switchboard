@@ -3,15 +3,19 @@
   "version": "0.1.0",
   "type": "module",
   "keywords": [
-    "bb-plugin"
+    "bb-plugin",
+    "agent-skills",
+    "skill-management",
+    "project-tools"
   ],
   "engines": {
     "bb": ">=0.51",
-    "bbPluginSdk": ">=0.6.216"
+    "bbPluginSdk": ">=0.6.216",
+    "node": ">=22.20.0"
   },
   "bb": {
     "name": "Skill Switchboard",
-    "description": "Browse skills by author and manage global, directory and inherited thread settings.",
+    "description": "Find installed skills by name or author and switch them on or off globally or for a project.",
     "branding": {
       "icon": "SlidersHorizontal"
     },
@@ -52,6 +56,23 @@
     "scripts/clean-source-map.mjs",
     "skills/skill-switchboard/SKILL.md",
     "runtime/bb-0.51.0.patch",
-    "docs/skill-switchboard.png"
-  ]
+    "docs/skill-switchboard.png",
+    "PLUGIN_OVERVIEW.md",
+    "THIRD_PARTY_NOTICES.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/dionis-d/bb-plugin-skill-switchboard.git"
+  },
+  "bbMarketplace": {
+    "category": "memory-and-context",
+    "screenshots": [
+      "./docs/skill-switchboard.png"
+    ]
+  },
+  "overrides": {
+    "skills": {
+      "tar": "8.1.5"
+    }
+  }
 }
