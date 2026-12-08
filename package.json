@@ -40,7 +40,7 @@
   "private": true,
   "scripts": {
     "build": "bb plugin build && node scripts/clean-source-map.mjs",
-    "test": "node --test inventory.test.mjs",
+    "test": "node --test inventory.test.mjs usage.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "files": [
@@ -48,6 +48,9 @@
     "server.ts",
     "authors.mjs",
     "inventory.mjs",
+    "usage.mjs",
+    "skill-usage.tsx",
+    "usage.test.mjs",
     "inventory.test.mjs",
     "components.json",
     "components/ui/*.tsx",
