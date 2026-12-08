@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { inventory, setEnabled } from "./inventory.mjs";
 
+import { countLoads } from "./usage.mjs";
 const selection = z.object({
   scope: z.enum(["project", "folder", "global"]),
   directory: z.string().max(32767).default(""),
@@ -22,6 +23,13 @@ export type Selection = z.output<typeof target>;
 export const contract = defineRpcContract({
   projects: { input: z.null(), output: z.array(z.object({ id: z.string(), name: z.string() })) },
   projectSkills: { input: z.object({ projectId: z.string().min(1).max(128) }), output: z.array(row) },
+  usagePage: {
+    input: z.object({ threadId, after: z.number().int().nonnegative() }),
+    output: z.object({
+      counts: z.array(z.object({ name: z.string(), loads: z.number().int().positive() })),
+      next: z.number().int().nullable(),
+    }),
+  },
   threads: { input: z.null(), output: z.array(z.object({ id: z.string(), title: z.string() })) },
   threadInfo: { input: z.object({ threadId }), output: z.object({ provider: z.string(), supported: z.boolean(), runtimeAvailable: z.boolean() }) },
   list: { input: target, output: z.array(row) },
@@ -120,6 +128,13 @@ export default function register(bb: BbPluginApi) {
     projects: async () => (await bb.sdk.projects.list()).map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     projectSkills: async ({ projectId }) => sortedRows(await catalogRows({ projectId, environmentId: null })),
+    usagePage: async ({ threadId, after }) => {
+      const events = await bb.sdk.threads.events.list({
+        threadId, afterSeq: String(after), order: "asc", limit: "64",
+        types: ["client/turn/requested", "item/completed"],
+      });
+      return { counts: countLoads(events), next: events.length === 64 ? events[63].seq : null };
+    },
     threads: async () => (await bb.sdk.threads.list({ limit: 200 })).map(t => ({ id: t.id, title: t.title || t.id })),
     threadInfo: async ({ threadId }) => {
       const thread = await bb.sdk.threads.get({ threadId });

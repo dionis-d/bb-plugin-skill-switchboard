@@ -17,6 +17,8 @@ The screenshot uses a demo workspace. In a live workspace, expanded rows show in
 
 ## Installed skills
 
+Open **Skill usage** in the left sidebar for a ranking across the Switchboard thread picker (up to 200 threads). **Threads** counts each thread once per skill. **Load events** counts recorded instruction blocks, successful Skill tool calls and confirmed skill file reads. Coverage depends on what the provider records. Select **Refresh** to rescan.
+
 The pinned `skills` npm package supplies the agent directory registry. Project discovery also includes `.bb/skills`. The panel finds `SKILL.md` directly under skill folders and one level of categories. Global and Project group copies with the same relative folder name in the selected scope. Project directory links are followed when the collection stays inside the project.
 
 **Disable** moves the skill directory or link into a sibling directory. For example, `.claude/skills/demo` moves to `.claude/.skills.bb-disabled/demo`. **Enable** restores the original path, including local edits. If an installer recreates the original while the skill is disabled, both copies are kept and the view shows a conflict. Compare their contents before choosing which to keep. To recover manually after removing the plugin, move a parked entry back to its unoccupied original path.
