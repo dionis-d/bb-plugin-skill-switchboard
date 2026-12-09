@@ -18,7 +18,7 @@ function within(base, path) {
   return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
 }
 
-async function skillRoots({ scope, directory }) {
+export async function skillRoots({ scope, directory }) {
   const agents = getSupportedAgents();
   const globals = new Set(agents.flatMap(agent => agent.globalSkillsDir ? [resolve(agent.globalSkillsDir)] : []));
   globals.add(join(homedir(), ".agents", "skills"));
@@ -27,7 +27,7 @@ async function skillRoots({ scope, directory }) {
   if (!isAbsolute(directory)) throw new Error("Enter an absolute directory path.");
   const base = await realpath(directory);
   if (!(await stat(base)).isDirectory()) throw new Error("Choose a directory.");
-  if (base.split(sep).some(part => part.startsWith(".") && part.endsWith(".bb-disabled"))) {
+  if (base.split(sep).some(part => part.startsWith(".") && (part.endsWith(".bb-disabled") || part.startsWith(".bb-manager")))) {
     throw new Error("Open the original skills folder to restore its disabled skills.");
   }
   const paths = scope === "folder" ? [base] : [
@@ -78,7 +78,7 @@ async function placements(root, parked) {
   return scan(base, 0);
 }
 
-async function scanScope(selection) {
+export async function scanScope(selection) {
   const roots = await skillRoots(selection);
   const groups = await Promise.all(roots.flatMap(root => [placements(root, false), placements(root, true)]));
   return groups.flat();
@@ -105,11 +105,16 @@ export async function inventory(selection) {
   return addAuthors(summarize(entries), entries, selection);
 }
 
-async function ensureParent(base, path) {
+export async function ensureParent(base, path) {
   // Check each component before creating a category directory or writing through it.
   const parent = dirname(path);
   if (!within(base, parent)) throw new Error("Invalid skill path.");
   let current = dirname(base);
+  while (!(await optional(lstat(current)))) {
+    const parent = dirname(current);
+    if (parent === current) throw Error("Installation volume is unavailable.");
+    current = parent;
+  }
   if (relative(current, await realpath(current)) !== "") throw new Error("Skill parent is redirected: " + current);
   for (const part of relative(current, parent).split(sep).filter(Boolean)) {
     current = join(current, part);
@@ -132,8 +137,15 @@ async function move(from, to, base) {
 }
 
 let pending = Promise.resolve();
+/** @template T @param {() => Promise<T>} work @returns {Promise<T>} */
+export function serialized(work) {
+  const change = pending.then(work);
+  pending = change.then(() => {}, () => {});
+  return change;
+}
+
 export function setEnabled(selection, name, enabled) {
-  const change = pending.then(async () => {
+  return serialized(async () => {
     const entries = (await scanScope(selection)).filter(item => item.name === name);
     if (!entries.length) throw new Error("Skill no longer exists. Refresh the list.");
     if (summarize(entries)[0].state === "conflict") {
@@ -155,6 +167,4 @@ export function setEnabled(selection, name, enabled) {
       throw error;
     }
   });
-  pending = change.catch(() => {});
-  return change;
 }

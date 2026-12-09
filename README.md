@@ -1,8 +1,8 @@
-# Skill Switchboard
+# Skills Manager
 
-Open **Skill Switchboard** in the BB sidebar. Choose an author from **All authors**, type part of a skill name, and expand a row to see its installation paths. A skill can appear under each of its declared authors. When author metadata is missing, the plugin uses the repository owner recorded by the skills CLI and labels that group **source owner**. Unattributed skills appear under **Unknown author**.
+Open **Skills Manager** in the BB sidebar. Choose an author from **All authors**, type part of a skill name, and expand a row to see its installation paths. A skill can appear under each of its declared authors. When author metadata is missing, the plugin uses the repository owner recorded by the skills CLI and labels that group **source owner**. Unattributed skills appear under **Unknown author**.
 
-In **Project**, choose a BB project to inspect its project-scoped skills by name, author and installation path. To enable or disable local copies, enter the absolute project directory and select **Open**.
+In **Project**, choose a BB project to inspect its project-scoped skills by name, author and installation path. Select a local project or browse to its directory to manage installed copies.
 
 | View | What a switch changes |
 | --- | --- |
@@ -11,9 +11,19 @@ In **Project**, choose a BB project to inspect its project-scoped skills by name
 | Skills folder | Copies in one selected local skill collection |
 | Thread & children | Skills available to a BB thread and its descendants in new provider sessions |
 
-![Skill Switchboard displaying sample skills grouped by author](docs/skill-switchboard.png)
+![Skills Manager showing installation actions and two Angular skills](docs/skills-manager.png)
 
-The screenshot uses a demo workspace. In a live workspace, expanded rows show installation paths and the thread picker shows thread titles and IDs.
+Expand a row to see its installation paths.
+
+## Manage installations
+
+Choose **Install with npx**, select the project folder and enter a source. The BB terminal runs `npx skills add <source>` interactively so you can choose the skills, agents and installation method. In Global it passes `-g`. **BB registry** searches BB's catalog and installs to BB's default location.
+
+Use **Create skill** to write a new skill in a selected installation directory. Expand a skill and choose **Manage** next to a path to edit its description and Markdown instructions, open its folder, or review an update. For a link, choose whether to edit its shared target or make an independent copy.
+
+**Update with npx** opens a terminal for a tracked skill in Global or Project. **Review update** compares the selected copy with an HTTPS Git repository or local source folder. Enter a source to connect an untracked installation. When a common baseline is unavailable, choose **Keep local** or **Use source** for each difference. Applying the review records the source and its file hashes for later comparisons. Disabled copies stay parked during review.
+
+Select installation paths to move them to **Trash**. Restore preserves the enabled or disabled state. If the original path is occupied, enter another folder name. Permanent deletion is available in Trash.
 
 ## Installed skills
 
@@ -25,7 +35,7 @@ The pinned `skills` npm package supplies the agent directory registry. Project d
 
 ## Access and privacy
 
-Use the plugin with trusted BB users and directories. Anyone permitted to use its controls can request a directory on the BB server and switch skills with the server account?s filesystem permissions. Disk changes also affect other agents using that installation. A skills switch controls discovery and leaves the underlying files readable to anyone with filesystem access.
+Use the plugin with trusted BB users and directories. Anyone permitted to use its controls can request a directory on the BB server and manage skill files with the server account's filesystem permissions. Disk changes also affect other agents using that installation. A skills switch controls discovery and leaves the underlying files readable to anyone with filesystem access.
 
 The plugin reads skill manifests and skills CLI lockfiles locally. Its panel can expose installation paths, authors, thread titles and thread IDs to people using that BB instance. Thread exclusions persist as BB thread metadata. Use a demo workspace for public screenshots.
 
@@ -37,7 +47,7 @@ When a provider cannot hide an inherited skill, BB blocks the start before dispa
 
 ## Installation from the BB marketplace
 
-Find **Skill Switchboard** in BB?s plugin marketplace and select **Install**. Open it from the sidebar. Global, Project and Skills folder switches work on stock BB. Thread & children can list the thread catalog on stock BB. Enforcing per-thread exclusions requires the optional runtime patch described below.
+Find **Skills Manager** in BB's plugin marketplace and select **Install**. Open it from the sidebar. Global, Project and Skills folder switches work on stock BB. Thread & children can list the thread catalog on stock BB. Enforcing per-thread exclusions requires the optional runtime patch described below.
 
 ## Build from source
 
@@ -64,6 +74,9 @@ To activate this optional build, quit the running BB desktop app at a planned re
 ## CLI
 
 ```powershell
+bb plugin run skill-switchboard install owner/repo --project 'C:\projects\example'
+bb plugin run skill-switchboard update demo --global
+bb plugin run skill-switchboard remove 'C:\projects\example\.agents\skills\demo' --project 'C:\projects\example'
 bb plugin run skill-switchboard list --global
 bb plugin run skill-switchboard list --project 'C:\projects\example'
 bb plugin run skill-switchboard disable demo --folder 'C:\projects\example\.agents\skills'

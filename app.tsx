@@ -1,13 +1,14 @@
-import { SkillUsage } from "./skill-usage";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { definePluginApp, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
+import { Manager } from "./skills-manager";
+import { SkillUsage } from "./skill-usage";
 import type { contract, SkillRow, Selection } from "./server";
 
 type CatalogTarget = { scope: "catalog"; projectId: string };
 
-function Skills({ target, openThread }: { target: Selection | CatalogTarget; openThread: (id: string) => void }) {
+function Skills({ target, openThread, openInstallation, initialPath }: {initialPath:string;openInstallation:(t:Selection,path:string)=>void; target: Selection | CatalogTarget; openThread: (id: string) => void }) {
   const rpc = useRpc<typeof contract>();
   const [rows, setRows] = useState<SkillRow[] | null>(null);
   const [threadInfo, setThreadInfo] = useState<{ supported: boolean; provider: string; runtimeAvailable: boolean } | null>(null);
@@ -16,6 +17,12 @@ function Skills({ target, openThread }: { target: Selection | CatalogTarget; ope
   const [author, setAuthor] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [activePath,setActivePath] = useState(initialPath);
+  const [checked,setChecked] = useState<string[]>([]);
+  const [confirmRemove,setConfirmRemove] = useState(false);
+  const managerArea=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(activePath)managerArea.current?.scrollIntoView({block:"start"});},[activePath]);
+  const local = target.scope !== "thread" && target.scope !== "catalog" ? target : null;
   const version = useRef(0);
   const refresh = useCallback(async () => {
     const request = ++version.current;
@@ -49,6 +56,13 @@ function Skills({ target, openThread }: { target: Selection | CatalogTarget; ope
     !threadSupport || (threadInfo.provider === "claude-code" && row.name.includes(":"))
   )) ?? [] : [];
   return <section className="mt-5">
+    {local && <div ref={managerArea}><Manager key={activePath} path={activePath} target={local} refresh={refresh} onClose={()=>setActivePath("")}/></div>}
+    {local && checked.length > 0 && <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={!!busy} onClick={async()=>{
+      if(!confirmRemove){setConfirmRemove(true);return;}setBusy("remove");
+      try{await rpc.call("removeMany",{...local,paths:checked});setActivePath("");setChecked([]);await refresh();}
+      catch(e){setError(String(e));}finally{setBusy("");setConfirmRemove(false);}
+    }}>{confirmRemove?"Confirm move to trash":"Move selected to trash"} ({checked.length})</Button>
+    <Button variant="outline" onClick={()=>{setChecked([]);setConfirmRemove(false);}}>Clear selection</Button></div>}
     {blocked.length > 0 && <div className="mb-3 rounded-md border border-border p-3 text-sm" role="alert">
       <strong>{threadInfo?.provider} cannot start this thread.</strong> It cannot hide the following skills. Re-enable them where they were disabled, then retry.
       <ul className="mt-2 list-inside list-disc">{blocked.map(row => <li key={row.name}>{row.name}
@@ -76,7 +90,11 @@ function Skills({ target, openThread }: { target: Selection | CatalogTarget; ope
       {group.rows.map(row => <li key={row.name} className="flex flex-wrap items-center gap-3 py-3">
         <details className="min-w-0 flex-1">
           <summary className="cursor-pointer break-words font-medium">{row.name}</summary>
-          {row.paths.map(path => <div key={path} className="my-1 break-all font-mono text-xs text-muted-foreground">{path}</div>)}
+          {row.paths.map(path => <div key={path} className="my-1 break-all font-mono text-xs text-muted-foreground">{local && <input type="checkbox" aria-label={"Select "+path} checked={checked.includes(path)} onChange={e=>{setConfirmRemove(false);setChecked(e.target.checked?[...checked,path]:checked.filter(p=>p!==path));}}/>} {path}
+            {target.scope==="thread" && <Button size="sm" variant="outline" onClick={async()=>{try{
+              const destination=await rpc.call("installation",{threadId:target.threadId,file:path});
+              if(destination)openInstallation(destination,path.replace(/[/\\]SKILL\.md$/i,""));else setError("This installation is managed by its provider.");
+            }catch(e){setError(String(e));}}}>View installation</Button>} {local && <Button variant="outline" size="sm" onClick={()=>setActivePath(path)}>Manage</Button>}</div>)}
         </details>
         <span className="text-sm text-muted-foreground">{busy === row.name ? "Saving…" : row.state}</span>
         {target.scope === "catalog" ? null : row.inheritedFrom ? <small>Inherited from <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></small> : row.unavailableReason && row.state === "enabled" ? <small>{row.unavailableReason}</small> : row.state === "conflict" ? <small>Both copies exist. Check the paths before restoring.</small> :
@@ -122,6 +140,8 @@ function ProjectPicker({ value, onChange }: { value: string; onChange: (id: stri
 const globalTarget: Selection = { scope: "global", directory: "" };
 function Switchboard() {
   const rpc = useRpc<typeof contract>();
+  const sdk=useSdk();
+  const [initialPath,setInitialPath]=useState("");
   const [threads, setThreads] = useState<{id:string;title:string}[]>([]);
   const [threadSearch, setThreadSearch] = useState("");
   const [pickerError, setPickerError] = useState("");
@@ -141,11 +161,11 @@ function Switchboard() {
   }
   return <main className="h-full overflow-y-auto">
     <div className="mx-auto max-w-3xl p-5">
-      <h1 className="mb-4 text-xl font-semibold">Skill Switchboard</h1>
+      <h1 className="mb-4 text-xl font-semibold">Skills Manager</h1>
       <div role="group" aria-label="Skill location" className="flex flex-wrap gap-2">
         {(["global", "project", "folder", "thread"] as const).map(value => <Button key={value}
           variant={scope === value ? "default" : "outline"} aria-pressed={scope === value}
-          onClick={() => { setScope(value); setTarget(value === "global" ? globalTarget : null); }}>
+          onClick={() => { setInitialPath(""); setPickerError(""); setScope(value); setTarget(value === "global" ? globalTarget : null); }}>
           {{ global: "Global", project: "Project", folder: "Skills folder", thread: "Thread & children" }[value]}
         </Button>)}
       </div>
@@ -157,21 +177,24 @@ function Switchboard() {
         <datalist id="switchboard-threads">{threads.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}</datalist>
         <Button disabled={!threadSearch.trim()}>Open</Button>
       </form>}
-      {scope === "thread" && pickerError && <p role="alert">{pickerError}</p>}
+      {pickerError && <p role="alert">{pickerError}</p>}
       {scope === "project" && <ProjectPicker value={target?.scope === "catalog" ? target.projectId : ""}
-        onChange={id => { setDirectory(""); setTarget(id ? { scope: "catalog", projectId: id } : null); }} />}
+        onChange={async id => { setInitialPath("");setDirectory("");setTarget(id ? {scope:"catalog",projectId:id}:null);
+          if(id)try{const dir=await rpc.call("projectDirectory",{id});if(dir){setDirectory(dir);setTarget(current=>current?.scope==="catalog"&&current.projectId===id?{scope:"project",directory:dir}:current);}}catch(e){setPickerError(String(e));}
+        }} />}
       {(scope === "project" || scope === "folder") && <form className="mt-4 flex gap-2" onSubmit={event => {
         event.preventDefault(); setTarget({ scope, directory: directory.trim() });
       }}>
         <Input aria-label="Absolute directory path" placeholder={scope === "project" ? "Or enter an absolute project directory" : "Directory containing skill folders"}
           value={directory} onChange={e => { setDirectory(e.target.value); setTarget(null); }} />
+        <Button type="button" variant="outline" onClick={async()=>{try{const hostId=(await sdk.system.config()).primaryHostId;if(!hostId)throw Error("BB has no primary host.");const picked=await sdk.hosts.pickFolder({hostId,clientHostId:hostId});if(picked.path){setDirectory(picked.path);setInitialPath("");setTarget({scope,directory:picked.path});}}catch(e){setPickerError(String(e));}}}>Browse</Button>
         <Button type="submit" disabled={!directory.trim()}>Open</Button>
       </form>}
-      {target && <Skills key={target.scope === "catalog" ? "project:" + target.projectId : target.scope === "thread" ? target.threadId : target.scope + target.directory} target={target} openThread={openThread} />}
+      {target && <Skills key={target.scope === "catalog" ? "project:" + target.projectId : target.scope === "thread" ? target.threadId : target.scope + target.directory} target={target} openThread={openThread} initialPath={initialPath} openInstallation={(t,p)=>{setScope(t.scope);setTarget(t);setInitialPath(p);if(t.scope!=="thread")setDirectory(t.directory);}} />}
     </div>
   </main>;
 }
 export default definePluginApp(app => {
+  app.slots.navPanel({ id: "skills", title: "Skills Manager", icon: "SlidersHorizontal", path: "skills", component: Switchboard });
   app.slots.navPanel({ id: "skill-usage", title: "Skill usage", icon: "ChartColumn", path: "skill-usage", component: SkillUsage });
-  app.slots.navPanel({ id: "skills", title: "Skill Switchboard", icon: "SlidersHorizontal", path: "skills", component: Switchboard });
 });

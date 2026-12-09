@@ -36,7 +36,7 @@ async function readLock(path) {
   }
 }
 
-async function lockEntries({ scope, directory }) {
+export async function lockEntries({ scope, directory }) {
   if (scope === "global") {
     const root = process.env.XDG_STATE_HOME ? join(process.env.XDG_STATE_HOME, "skills") : join(homedir(), ".agents");
     return await readLock(join(root, ".skill-lock.json")) ?? {};

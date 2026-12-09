@@ -1,6 +1,6 @@
 {
   "name": "bb-plugin-skill-switchboard",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "keywords": [
     "bb-plugin",
@@ -14,8 +14,8 @@
     "node": ">=22.20.0"
   },
   "bb": {
-    "name": "Skill Switchboard",
-    "description": "Find installed skills by name or author and switch them on or off globally or for a project.",
+    "name": "Skills Manager",
+    "description": "Install, create, edit, update and remove skills, and control thread availability.",
     "branding": {
       "icon": "SlidersHorizontal"
     },
@@ -40,7 +40,7 @@
   "private": true,
   "scripts": {
     "build": "bb plugin build && node scripts/clean-source-map.mjs",
-    "test": "node --test inventory.test.mjs usage.test.mjs",
+    "test": "node --test inventory.test.mjs usage.test.mjs manager.test.mjs",
     "typecheck": "tsc --noEmit"
   },
   "files": [
@@ -61,7 +61,12 @@
     "runtime/bb-0.51.0.patch",
     "docs/skill-switchboard.png",
     "PLUGIN_OVERVIEW.md",
-    "THIRD_PARTY_NOTICES.md"
+    "THIRD_PARTY_NOTICES.md",
+    "skills-manager.tsx",
+    "manager.mjs",
+    "review.mjs",
+    "manager.test.mjs",
+    "docs/skills-manager.png"
   ],
   "repository": {
     "type": "git",
@@ -70,7 +75,7 @@
   "bbMarketplace": {
     "category": "memory-and-context",
     "screenshots": [
-      "./docs/skill-switchboard.png"
+      "./docs/skills-manager.png"
     ]
   },
   "overrides": {
