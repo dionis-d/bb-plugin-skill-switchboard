@@ -49,7 +49,11 @@ test("external reinstall is reported as a conflict and both copies survive", asy
   await install(root);
   await setEnabled(target, "demo", false);
   await install(root);
-  assert.equal((await inventory(target))[0].state, "conflict");
+  const other = await install(join(target.directory, ".bb/skills"));
+  const [row] = await inventory(target);
+  assert.equal(row.state, "conflict");
+  assert.ok(row.paths.includes(other));
+  assert.deepEqual(row.conflictPaths, [join(root, "demo")]);
   await assert.rejects(setEnabled(target, "demo", true), /duplicate/);
   await assert.rejects(setEnabled(target, "../demo", false), /no longer exists/);
   await assert.rejects(inventory({ scope: "project", directory: "." }), /absolute/);

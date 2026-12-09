@@ -96,7 +96,8 @@ function summarize(entries) {
     const paths = [...new Set(items.map(item => item.path))].sort();
     const conflict = paths.length !== items.length;
     const state = conflict ? "conflict" : enabled === 0 ? "disabled" : enabled === items.length ? "enabled" : "mixed";
-    return { name, paths, state };
+    const conflictPaths = conflict ? paths.filter(path => items.filter(item => item.path === path).length > 1) : [];
+    return { name, paths, state, conflictPaths };
   }).sort((a, b) => a.name.localeCompare(b.name));
 }
 
