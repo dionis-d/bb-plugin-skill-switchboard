@@ -23,7 +23,7 @@ Use **Create skill** to write a new skill in a selected installation directory. 
 
 **Update with npx** opens a terminal for a tracked skill in Global or Project. **Review update** compares the selected copy with an HTTPS Git repository or local source folder. Enter a source to connect an untracked installation. When a common baseline is unavailable, choose **Keep local** or **Use source** for each difference. Applying the review records the source and its file hashes for later comparisons. Disabled copies stay parked during review.
 
-Select installation paths to move them to **Trash**. Restore preserves the enabled or disabled state. If the original path is occupied, enter another folder name. Permanent deletion is available in Trash.
+Choose **Delete** beside **Enable** or **Disable** to move one installed skill to **Trash**. If the skill has several copies, choose its installation path first. For bulk removal, expand rows and select installation paths. Restore preserves the enabled or disabled state. If the original path is occupied, enter another folder name. Permanent deletion is available in Trash.
 
 ## Installed skills
 

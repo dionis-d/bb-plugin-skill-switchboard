@@ -8,6 +8,36 @@ import type { contract, SkillRow, Selection } from "./server";
 
 type CatalogTarget = { scope: "catalog"; projectId: string };
 
+function DeleteSkill({ row, busy, remove }: {
+  row: SkillRow;
+  busy: boolean;
+  remove: (path: string) => Promise<boolean>;
+}) {
+  const [path, setPath] = useState<string | null>(null);
+  const available = row.paths.filter(item => !row.conflictPaths?.includes(item));
+  if (!available.length) return null;
+  if (path === null) return (
+    <Button size="sm" variant="outline" aria-label={"Delete " + row.name} disabled={busy}
+      onClick={() => setPath(available.length === 1 ? available[0] : "")}>Delete</Button>
+  );
+  return <form className="flex w-full flex-wrap items-center gap-2" onSubmit={async event => {
+    event.preventDefault();
+    if (!busy && available.includes(path) && await remove(path)) setPath(null);
+  }}>
+    {available.length === 1
+      ? <span className="min-w-0 break-all text-sm">Move {path} to Trash?</span>
+      : <select autoFocus aria-label={"Installation of " + row.name + " to delete"} value={path}
+          className="max-w-full rounded-md border border-input bg-background p-2 text-sm"
+          disabled={busy} onChange={event => setPath(event.target.value)}>
+          <option value="">Choose an installation to delete</option>
+          {available.map(item => <option key={item} value={item}>{item}</option>)}
+        </select>}
+    <small className="text-muted-foreground">Links to a folder in Trash stop working until you restore it.</small>
+    <Button size="sm" type="submit" variant="destructive" disabled={busy || !path}>Move to Trash</Button>
+    <Button size="sm" type="button" variant="outline" disabled={busy} onClick={() => setPath(null)}>Cancel</Button>
+  </form>;
+}
+
 function Skills({ target, openThread, openInstallation, initialPath }: {initialPath:string;openInstallation:(t:Selection,path:string)=>void; target: Selection | CatalogTarget; openThread: (id: string) => void }) {
   const rpc = useRpc<typeof contract>();
   const [rows, setRows] = useState<SkillRow[] | null>(null);
@@ -47,6 +77,24 @@ function Skills({ target, openThread, openInstallation, initialPath }: {initialP
     finally { setBusy(""); }
   }
   const authors = [...new Set(rows?.flatMap(row => row.authors))].sort((a, b) => a.localeCompare(b));
+  async function removeInstallation(path: string) {
+    if (!local) return false;
+    setBusy("remove");
+    try {
+      await rpc.call("remove", { ...local, path });
+      setActivePath(current => current === path ? "" : current);
+      setChecked(current => current.filter(item => item !== path));
+      setConfirmRemove(false);
+      await refresh();
+      return true;
+    } catch (cause) {
+      await refresh();
+      setError(String(cause));
+      return false;
+    } finally {
+      setBusy("");
+    }
+  }
   const selected = authors.includes(author) ? author : "";
   const visible = rows?.filter(row => (!selected || row.authors.includes(selected)) && row.name.toLowerCase().includes(filter.toLowerCase()));
   const groups = (selected ? [selected] : authors).map(label => ({
@@ -100,6 +148,7 @@ function Skills({ target, openThread, openInstallation, initialPath }: {initialP
         {target.scope === "catalog" ? null : row.inheritedFrom ? <small>Inherited from <button className="underline" onClick={() => openThread(row.inheritedFrom!)}>{row.inheritedFrom}</button></small> : row.unavailableReason && row.state === "enabled" ? <small>{row.unavailableReason}</small> : row.state === "conflict" ? <small>Both copies exist. Check the paths before restoring.</small> :
           <>{row.state !== "enabled" && <Button size="sm" variant="outline" aria-label={"Enable " + row.name} disabled={!!busy || (target.scope === "thread" && threadSupport !== true && row.state !== "disabled")} onClick={() => toggle(row, true)}>Enable</Button>}
             {row.state !== "disabled" && <Button size="sm" variant="outline" aria-label={"Disable " + row.name} disabled={!!busy || (target.scope === "thread" && threadSupport !== true)} onClick={() => toggle(row, false)}>Disable</Button>}</>}
+        {local && <DeleteSkill key={JSON.stringify([row.paths, row.conflictPaths])} row={row} busy={!!busy} remove={removeInstallation}/>}
       </li>)}
       </ul>
     </section>)}

@@ -25,6 +25,7 @@ const threadId = z.string().min(1).max(128);
 const target = z.union([selection, z.object({ scope: z.literal("thread"), threadId })]);
 const row = z.object({
   name: z.string(), authors: z.array(z.string()), paths: z.array(z.string()),
+  conflictPaths: z.array(z.string()).optional(),
   inheritedFrom: z.string().optional(),
   unavailableReason: z.string().optional(),
   state: z.enum(["enabled", "disabled", "mixed", "conflict"]),
