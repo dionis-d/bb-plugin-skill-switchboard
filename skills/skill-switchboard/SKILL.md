@@ -1,11 +1,11 @@
 ---
 name: skill-switchboard
-description: Install, create, edit, update, remove and restore skills in BB Skills Manager, and control thread availability.
+description: Manage skill installations and thread availability in BB Skills Manager, and review recorded skill loads in Skill usage.
 ---
 
-Open **Skill usage** in the BB sidebar to see recorded load events and distinct thread counts across up to 200 threads.
-
 Open **Skills Manager** in the BB sidebar to filter by author and skill name. Choose **Global**, **Project**, **Skills folder** or **Thread & children**.
+
+Open **Skill usage** in the BB sidebar to see the last completed scan and its timestamp. Choose **Refresh** to scan recorded skill loads across up to 200 threads. If the refresh fails, the previous results remain visible and you can retry.
 
 In **Project**, choose a BB project to inspect its project-scoped skills by name, author and installation path. For local projects, choose the project or browse to its directory to manage the installed copies.
 
