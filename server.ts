@@ -8,7 +8,7 @@ import { authorsFromText, declaredAuthors } from "./authors.mjs";
 import { join } from "node:path";
 import { z } from "zod";
 import { inventory, setEnabled, scanScope } from "./inventory.mjs";
-import { countLoads } from "./usage.mjs";
+import { createUsageScanner, usageStatus, usageThreadLimit } from "./usage.mjs";
 
 const selection = z.object({
   scope: z.enum(["project", "folder", "global"]),
@@ -46,13 +46,8 @@ export const contract = defineRpcContract({
   preview:{input:check,output:changeSet},
   apply:{input:check.extend({decision}),output:z.boolean()},
   launch:{input:launcher,output:z.string()},
-  usagePage: {
-    input: z.object({ threadId, after: z.number().int().nonnegative() }),
-    output: z.object({
-      counts: z.array(z.object({ name: z.string(), loads: z.number().int().positive() })),
-      next: z.number().int().nullable(),
-    }),
-  },
+  usageStatus: { input: z.null(), output: usageStatus },
+  refreshUsage: { input: z.null(), output: z.boolean() },
   projects: { input: z.null(), output: z.array(z.object({ id: z.string(), name: z.string() })) },
   projectSkills: { input: z.object({ projectId: z.string().min(1).max(128) }), output: z.array(row) },
   threads: { input: z.null(), output: z.array(z.object({ id: z.string(), title: z.string() })) },
@@ -65,6 +60,7 @@ export const contract = defineRpcContract({
 });
 
 export default function register(bb: BbPluginApi) {
+  const usageScanner = createUsageScanner(bb);
   const supportedProviders = (bb.server as typeof bb.server & { experimental_threadSkillProviders?: readonly string[] }).experimental_threadSkillProviders ?? [];
   async function catalogRows(workspace: { projectId: string; environmentId: string | null }, provider?: string) {
     const [catalog, global] = await Promise.all([
@@ -215,17 +211,12 @@ export default function register(bb: BbPluginApi) {
     preview: t => review(t,t.path,t.source,null),
     apply: t => change(async()=>{await review(t,t.path,t.source,t.decision);return true;}),
     launch,
-    usagePage: async ({ threadId, after }) => {
-      const events = await bb.sdk.threads.events.list({
-        threadId, afterSeq: String(after), order: "asc", limit: "64",
-        types: ["client/turn/requested", "item/completed"],
-      });
-      return { counts: countLoads(events), next: events.length === 64 ? events[63].seq : null };
-    },
+    usageStatus: usageScanner.status,
+    refreshUsage: usageScanner.refresh,
     projects: async () => (await bb.sdk.projects.list()).map(({ id, name }) => ({ id, name }))
       .sort((a, b) => a.name.localeCompare(b.name)),
     projectSkills: async ({ projectId }) => sortedRows(await catalogRows({ projectId, environmentId: null })),
-    threads: async () => (await bb.sdk.threads.list({ limit: 200 })).map(t => ({ id: t.id, title: t.title || t.id })),
+    threads: async () => (await bb.sdk.threads.list({ limit: usageThreadLimit })).map(t => ({ id: t.id, title: t.title || t.id })),
     threadInfo: async ({ threadId }) => {
       const thread = await bb.sdk.threads.get({ threadId });
       return { provider: thread.providerId, supported: supportedProviders.includes(thread.providerId), runtimeAvailable: supportedProviders.length > 0 };

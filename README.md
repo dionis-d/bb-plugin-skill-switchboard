@@ -27,7 +27,7 @@ Choose **Delete** beside **Enable** or **Disable** to move one installed skill t
 
 ## Installed skills
 
-Open **Skill usage** in the left sidebar for a ranking across the Switchboard thread picker (up to 200 threads). **Threads** counts each thread once per skill. **Load events** counts recorded instruction blocks, successful Skill tool calls and confirmed skill file reads. Coverage depends on what the provider records. Select **Refresh** to rescan.
+Open **Skill usage** in the left sidebar for a ranking across the Switchboard thread picker (up to 200 threads). **Threads** counts each thread once per skill. **Load events** counts recorded instruction blocks, successful Skill tool calls and confirmed skill file reads. Coverage depends on what the provider records. Open the panel to see the last completed scan and its timestamp. Select **Refresh** to scan again. A successful refresh replaces the saved summary. If it fails, the previous results stay available.
 
 The pinned `skills` npm package supplies the agent directory registry. Project discovery also includes `.bb/skills`. The panel finds `SKILL.md` directly under skill folders and one level of categories. Global and Project group copies with the same relative folder name in the selected scope. Project directory links are followed when the collection stays inside the project.
 

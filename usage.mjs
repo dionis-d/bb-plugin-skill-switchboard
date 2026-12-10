@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 /* Event classifier adapted from bb-plugin-thread-skills.
 MIT License
 
@@ -109,4 +111,98 @@ export function countLoads(events) {
     }
   }
   return Array.from(counts, ([name, loads]) => ({name, loads}));
+}
+
+export const usageThreadLimit = 200;
+const pageSize = 64;
+const usageRow = z.object({
+  name: z.string().regex(validName),
+  threads: z.number().int().positive(),
+  loads: z.number().int().positive(),
+});
+const usageSnapshot = z.object({
+  completedAt: z.iso.datetime(),
+  threadsChecked: z.number().int().min(0).max(usageThreadLimit),
+  rows: z.array(usageRow),
+});
+export const usageStatus = z.object({
+  snapshot: usageSnapshot.nullable(),
+  refreshing: z.boolean(),
+  error: z.string().nullable(),
+});
+
+/** @param {import('@get-bb/plugin-sdk').BbPluginApi} bb */
+export function createUsageScanner(bb) {
+  const lifetime = new AbortController();
+  bb.onDispose(() => lifetime.abort());
+  let refreshing = false;
+  let error = null;
+  let database;
+
+  function openDatabase() {
+    if (database) return database;
+    const db = bb.storage.database();
+    bb.storage.migrate(db, [
+      'CREATE TABLE skill_usage (id INTEGER PRIMARY KEY CHECK (id = 1), snapshot TEXT NOT NULL)',
+    ]);
+    database = db;
+    return db;
+  }
+
+  async function scan() {
+    try {
+      const db = openDatabase();
+      const threads = await bb.sdk.threads.list({ limit: usageThreadLimit });
+      /** @type {Map<string, z.infer<typeof usageRow>>} */
+      const totals = new Map();
+      for (const thread of threads) {
+        const counts = new Map();
+        let after = 0;
+        for (;;) {
+          lifetime.signal.throwIfAborted();
+          const events = await bb.sdk.threads.events.list({
+            threadId: thread.id, afterSeq: String(after), order: 'asc', limit: String(pageSize),
+            types: ['client/turn/requested', 'item/completed'],
+          }).catch(cause => { throw new Error('Could not read a thread’s history.', { cause }); });
+          for (const { name, loads } of countLoads(events)) {
+            counts.set(name, (counts.get(name) ?? 0) + loads);
+          }
+          if (events.length < pageSize) break;
+          const next = events[events.length - 1].seq;
+          if (next <= after) throw new Error('A thread history cursor did not advance.');
+          after = next;
+        }
+        for (const [name, loads] of counts) {
+          const prior = totals.get(name);
+          totals.set(name, { name, threads: (prior?.threads ?? 0) + 1, loads: (prior?.loads ?? 0) + loads });
+        }
+      }
+      lifetime.signal.throwIfAborted();
+      const snapshot = usageSnapshot.parse({
+        completedAt: new Date().toISOString(),
+        threadsChecked: threads.length,
+        rows: [...totals.values()].sort((a, b) => b.threads - a.threads || b.loads - a.loads || a.name.localeCompare(b.name)),
+      });
+      db.prepare('INSERT OR REPLACE INTO skill_usage (id, snapshot) VALUES (1, ?)').run(JSON.stringify(snapshot));
+    } catch (cause) {
+      if (!lifetime.signal.aborted) error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  return {
+    status() {
+      const row = openDatabase().prepare('SELECT snapshot FROM skill_usage WHERE id = 1').get();
+      const snapshot = row ? usageSnapshot.parse(JSON.parse(row.snapshot)) : null;
+      return { snapshot, refreshing, error };
+    },
+    refresh() {
+      if (refreshing || lifetime.signal.aborted) return false;
+      refreshing = true;
+      error = null;
+      void scan();
+      return true;
+    },
+  };
 }
