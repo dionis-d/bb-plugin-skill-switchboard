@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { definePluginApp, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, experimental_Icon as Icon, useRealtime, useRpc, useSdk } from "@get-bb/plugin-sdk/app";
 import { Button } from "./components/ui/button";
 import { Input } from "./components/ui/input";
 import { Manager } from "./skills-manager";
@@ -187,7 +187,7 @@ function ProjectPicker({ value, onChange }: { value: string; onChange: (id: stri
 }
 
 const globalTarget: Selection = { scope: "global", directory: "" };
-function Switchboard() {
+function SkillLocations() {
   const rpc = useRpc<typeof contract>();
   const sdk=useSdk();
   const [initialPath,setInitialPath]=useState("");
@@ -208,9 +208,7 @@ function Switchboard() {
     setThreadSearch(id);
     setTarget({ scope: "thread", threadId: id });
   }
-  return <main className="h-full overflow-y-auto">
-    <div className="mx-auto max-w-3xl p-5">
-      <h1 className="mb-4 text-xl font-semibold">Skills Manager</h1>
+  return <>
       <div role="group" aria-label="Skill location" className="flex flex-wrap gap-2">
         {(["global", "project", "folder", "thread"] as const).map(value => <Button key={value}
           variant={scope === value ? "default" : "outline"} aria-pressed={scope === value}
@@ -240,10 +238,25 @@ function Switchboard() {
         <Button type="submit" disabled={!directory.trim()}>Open</Button>
       </form>}
       {target && <Skills key={target.scope === "catalog" ? "project:" + target.projectId : target.scope === "thread" ? target.threadId : target.scope + target.directory} target={target} openThread={openThread} initialPath={initialPath} openInstallation={(t,p)=>{setScope(t.scope);setTarget(t);setInitialPath(p);if(t.scope!=="thread")setDirectory(t.directory);}} />}
+  </>;
+}
+
+function Switchboard() {
+  const [showUsage, setShowUsage] = useState(false);
+  return <main className="h-full overflow-y-auto">
+    <div className="mx-auto max-w-3xl p-5">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">Skills Manager</h1>
+        <Button type="button" variant="outline" onClick={() => setShowUsage(open => !open)}>
+          <Icon name={showUsage ? "ArrowLeft" : "ChartColumn"} className="size-4" aria-hidden />
+          {showUsage ? "Back to skills" : "Skill usage"}
+        </Button>
+      </div>
+      <div hidden={showUsage}><SkillLocations /></div>
+      {showUsage && <SkillUsage />}
     </div>
   </main>;
 }
 export default definePluginApp(app => {
   app.slots.navPanel({ id: "skills", title: "Skills Manager", icon: "SlidersHorizontal", path: "skills", component: Switchboard });
-  app.slots.navPanel({ id: "skill-usage", title: "Skill usage", icon: "ChartColumn", path: "skill-usage", component: SkillUsage });
 });

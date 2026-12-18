@@ -49,17 +49,16 @@ export function SkillUsage() {
 
   const error = requestError || status?.error;
   const scanning = status?.refreshing || (pending && version > 0);
-  return <main className="h-full overflow-y-auto">
-    <div className="mx-auto max-w-3xl p-5">
+  return <section aria-label="Skill usage">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold">Skill usage</h1>
+        <h2 className="text-base font-semibold">Skill usage</h2>
         <Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => {
           setPending(true);
           setRequestError("");
           setVersion(n => n + 1);
         }}>Refresh</Button>
       </div>
-      <p className="mt-3 text-sm">Skills ranked by the number of threads with a recorded load, across up to 200 threads in the Skills Manager picker.</p>
+      <p className="mt-3 text-sm">Skills ranked by how many threads loaded them, across up to 200 threads in the thread picker.</p>
       <p className="my-3 text-sm text-muted-foreground" role="status">
         {snapshot ? <>Last completed scan <time dateTime={snapshot.completedAt}>{new Date(snapshot.completedAt).toLocaleString()}</time>
           {" · "}{snapshot.threadsChecked} {snapshot.threadsChecked === 1 ? "thread" : "threads"} checked</> : status && "No completed scan yet."}
@@ -82,6 +81,5 @@ export function SkillUsage() {
         </tr>)}</tbody>
       </table> : <p>No skill loads were recorded in these threads.</p> :
         !busy && !error && <p>Choose Refresh to scan thread history.</p>}
-    </div>
-  </main>;
+  </section>;
 }
