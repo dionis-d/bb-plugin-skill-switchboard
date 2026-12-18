@@ -5,7 +5,7 @@ description: Manage skill installations and thread availability in BB Skills Man
 
 Open **Skills Manager** in the BB sidebar to filter by author and skill name. Choose **Global**, **Project**, **Skills folder** or **Thread & children**.
 
-Open **Skill usage** in the BB sidebar to see the last completed scan and its timestamp. Choose **Refresh** to scan recorded skill loads across up to 200 threads. If the refresh fails, the previous results remain visible and you can retry.
+In **Skills Manager**, choose **Skill usage** to see the last completed scan and its timestamp. Choose **Refresh** to scan recorded skill loads across up to 200 threads. If the refresh fails, the previous results remain visible and you can retry. Choose **Back to skills** to return to your previous location and filters.
 
 In **Project**, choose a BB project to inspect its project-scoped skills by name, author and installation path. For local projects, choose the project or browse to its directory to manage the installed copies.
 
